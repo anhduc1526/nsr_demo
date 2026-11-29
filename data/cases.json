@@ -1,0 +1,33 @@
+[
+  {
+    "name": "Dòng sông bí ẩn",
+    "description": "Địa danh hư cấu. Phân biệt nơi dòng sông đổ vào với địa điểm nằm cạnh vùng nước.",
+    "relations": ["mouth of the watercourse", "located in or next to body of water"],
+    "evidence": [
+      "The [H]Luma River[/H] flows into the [T]Azure Sea[/T].",
+      "[H]Bellport[/H] is a coastal town beside the [T]Azure Sea[/T].",
+      "The [H]Nera River[/H] reaches [T]Azure Bay[/T] after crossing Bellport."
+    ]
+  },
+  {
+    "name": "Một câu, nhiều dấu hiệu",
+    "description": "Địa danh hư cấu. Thử xem thêm câu rõ nghĩa và câu gây nhiễu ảnh hưởng thế nào.",
+    "relations": ["mouth of the watercourse", "located in or next to body of water"],
+    "evidence": [
+      "At the edge of Bellport, the [H]Nera River[/H] reaches [T]Azure Bay[/T].",
+      "The [H]Sola River[/H] empties into [T]Azure Bay[/T] through a wide delta.",
+      "The streets of [H]Bellport[/H] run along the shore of [T]Azure Bay[/T].",
+      "[H]Westhaven[/H] is a coastal town beside the [T]Azure Sea[/T]."
+    ]
+  },
+  {
+    "name": "Ai đứng sau trò chơi?",
+    "description": "Ví dụ hư cấu về developer, publisher và manufacturer. Chế độ học chỉ có encoder từ khóa đơn giản; hãy dùng checkpoint để thử phân loại thực tế.",
+    "relations": ["developer", "publisher", "manufacturer"],
+    "evidence": [
+      "[H]Moonlit Quest[/H] was developed by [T]Luma Studio[/T].",
+      "[H]Moonlit Quest[/H] was published worldwide by [T]Northstar Games[/T].",
+      "The [H]Nova Console[/H] is manufactured by [T]Orbit Electronics[/T]."
+    ]
+  }
+]
