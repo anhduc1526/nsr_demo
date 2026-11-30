@@ -10,7 +10,61 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from core import MOUTH, WATER, link_mask, make_trace, propositions, summarize_vectors, validate_request
+from core import MOUTH, ROOT, WATER, link_mask, make_trace, propositions, summarize_vectors, validate_request
+
+GNSR_MARKERS = ("[H]", "[T]", "[HEAD]", "[/HEAD]", "[TAIL]", "[/TAIL]")
+
+
+def _encoder_tag(name: str) -> str:
+    return re.sub(r"[^A-Za-z0-9._-]+", "_", str(name)).strip("._")[-80:] or "model"
+
+
+def _detect_gate_type(state_dict: dict) -> str:
+    if "gate.0.weight" in state_dict and "gate.0.layers.0.weight" not in state_dict:
+        return "bottleneck"
+    if "gate.0.layers.0.weight" in state_dict:
+        return "feedforward"
+    raise ValueError("Không nhận diện được kiến trúc tầng gate trong checkpoint.")
+
+
+def _ensure_markers(tokenizer):
+    unk_id = tokenizer.unk_token_id
+    ids = [tokenizer.convert_tokens_to_ids(m) for m in GNSR_MARKERS]
+    if len(set(ids)) != len(GNSR_MARKERS) or (unk_id is not None and unk_id in ids):
+        tokenizer.add_special_tokens({"additional_special_tokens": list(GNSR_MARKERS)})
+    return tokenizer
+
+
+def _load_tokenizer_and_config(checkpoint_path: Path, encoder_name: str | None):
+    from transformers import AutoConfig, AutoTokenizer
+
+    candidates: list[tuple[str | Path, bool]] = []
+    sibling = checkpoint_path.parent / "tokenizer"
+    if sibling.is_dir():
+        candidates.append((sibling, True))
+    if encoder_name:
+        bundled = ROOT / "data" / "tokenizers" / _encoder_tag(encoder_name)
+        if bundled.is_dir():
+            candidates.append((bundled, True))
+        local_dir = Path(encoder_name)
+        if local_dir.is_dir():
+            candidates.append((local_dir, True))
+        candidates.append((encoder_name, True))
+        if encoder_name.startswith("google-bert/"):
+            candidates.append((encoder_name.split("/", 1)[1], True))
+        candidates.append((encoder_name, False))
+
+    for source, local_only in candidates:
+        try:
+            tokenizer = AutoTokenizer.from_pretrained(source, local_files_only=local_only)
+            config = AutoConfig.from_pretrained(source, local_files_only=local_only)
+            return _ensure_markers(tokenizer), config
+        except Exception:
+            continue
+
+    raise ValueError(
+        "Không tìm thấy thư mục tokenizer/ cạnh checkpoint hoặc tokenizer của backbone trong cache local."
+    )
 
 
 class TeachingEngine:
@@ -85,14 +139,9 @@ def encode_inputs(tokenizer, evidence, schemas, max_length):
             "boundaries": torch.tensor(boundaries, dtype=torch.long)}, props
 
 
-def forward_trace(model, batch, groups, mode="global", include_encoding=False):
-    """Mirror vendor/modeling.py; weights[i,j] multiply source vector j for output i.
-
-    Preserving this row convention matters: do not transpose the source code's
-    matrix based on an assumed interpretation of the projection names.
-    """
+def _encode_local(model, batch, include_encoding=False):
     import torch
-    validate_mode = link_mask(groups, mode)
+
     with torch.inference_mode():
         token = model.encoder(input_ids=batch["input_ids"], attention_mask=batch["attention_mask"]).last_hidden_state
         count = token.shape[0]
@@ -108,7 +157,32 @@ def forward_trace(model, batch, groups, mode="global", include_encoding=False):
         local = torch.cat([positive, negative], dim=0)
         query, key = model.proj1(local), model.proj2(local)
         imply = query @ key.T
-        weights = imply.sigmoid() * torch.as_tensor(validate_mode, device=token.device, dtype=local.dtype)
+        encoded = {"local": local, "query": query, "key": key, "imply": imply, "mid": mid}
+        if include_encoding:
+            lengths = batch["attention_mask"].sum(-1)
+            starts = torch.minimum(batch["boundaries"][:, 2], (lengths - 12).clamp(min=0))
+            context_indices = starts[:, None] + torch.arange(min(12, token.shape[1]), device=token.device)
+            context_indices = torch.minimum(context_indices, (lengths - 1)[:, None])
+            encoded["shared_encoding"] = {
+                "head": head, "tail": tail, "relation": relation,
+                "entities": entities, "query": query, "key": key,
+                "implication_logits": imply, "token_vectors": token[:, :12],
+                "boundary_vectors": boundary,
+                "context_vectors": token[idx, context_indices],
+                "context_indices": context_indices,
+            }
+        return encoded
+
+
+def _reason_from_local(model, encoded, groups, mode="global", include_encoding=False):
+    import torch
+
+    validate_mode = link_mask(groups, mode)
+    local = encoded["local"]
+    imply = encoded["imply"]
+    mid = encoded["mid"]
+    with torch.inference_mode():
+        weights = imply.sigmoid() * torch.as_tensor(validate_mode, device=local.device, dtype=local.dtype)
         global_values = weights @ local
         gates = model.gate(torch.cat([local, global_values], dim=-1))
         if mode == "local":
@@ -118,52 +192,82 @@ def forward_trace(model, batch, groups, mode="global", include_encoding=False):
         output = {"weights": weights, "gates": gates, "local": local, "global_values": global_values,
                   "final": final, "pos": logits[:mid], "neg": logits[mid:]}
         if include_encoding:
-            # A contiguous window in the sentence, rather than only schema tokens.
-            lengths = batch["attention_mask"].sum(-1)
-            starts = torch.minimum(batch["boundaries"][:, 2], (lengths - 12).clamp(min=0))
-            context_indices = starts[:, None] + torch.arange(min(12, token.shape[1]), device=token.device)
-            context_indices = torch.minimum(context_indices, (lengths - 1)[:, None])
-            output["encoding"] = {"head": head, "tail": tail, "relation": relation,
-                                  "entities": entities, "query": query, "key": key,
-                                  "implication_logits": imply, "token_vectors": token[:, :12],
-                                  "boundary_vectors": boundary,
-                                  "context_vectors": token[idx, context_indices],
-                                  "context_indices": context_indices,
-                                  "classifier_contributions": final * model.classifier.weight}
+            encoding = dict(encoded["shared_encoding"])
+            encoding["classifier_contributions"] = final * model.classifier.weight
+            output["encoding"] = encoding
         return output
+
+
+def forward_trace(model, batch, groups, mode="global", include_encoding=False):
+    """Mirror vendor/modeling.py; weights[i,j] multiply source vector j for output i.
+
+    Preserving this row convention matters: do not transpose the source code's
+    matrix based on an assumed interpretation of the projection names.
+    """
+    encoded = _encode_local(model, batch, include_encoding=include_encoding)
+    return _reason_from_local(model, encoded, groups, mode=mode, include_encoding=include_encoding)
 
 
 class CheckpointEngine:
     def __init__(self, checkpoint: str, device: str = "cpu"):
         import torch
-        from transformers import AutoConfig, AutoTokenizer
         from vendor.modeling import RelationClassifier
+
         path = Path(checkpoint).expanduser().resolve()
         if not path.is_file():
             raise ValueError(f"Không tìm thấy checkpoint: {path}")
-        assets = path.parent / "tokenizer"
-        if not assets.is_dir():
-            raise ValueError("Cần thư mục tokenizer/ nằm cạnh checkpoint best.pt (gồm cả config.json).")
-        state = torch.load(path, map_location="cpu", weights_only=True)
-        if not isinstance(state, dict) or not {"args", "model_state_dict"}.issubset(state):
-            raise ValueError("Checkpoint cần định dạng CS221_GNSR: args và model_state_dict.")
+        if device == "cuda" and not torch.cuda.is_available():
+            raise ValueError("Máy hiện tại không có CUDA khả dụng; hãy chọn CPU.")
+        try:
+            state = torch.load(path, map_location="cpu", weights_only=True)
+        except Exception as exc:
+            raise ValueError(f"Không đọc được file checkpoint hoặc thiếu thư mục tokenizer/ hợp lệ: {exc}") from exc
+        if not isinstance(state, dict) or not isinstance(state.get("args"), dict):
+            raise ValueError("Checkpoint cần định dạng G-NSR/NSR: args và model (hoặc model_state_dict).")
+        state_dict = state.get("model_state_dict") if isinstance(state.get("model_state_dict"), dict) else state.get("model")
+        if not isinstance(state_dict, dict):
+            raise ValueError("Checkpoint cần định dạng G-NSR/NSR: args và model (hoặc model_state_dict).")
         args = SimpleNamespace(**state["args"])
         if getattr(args, "ablation", "none") != "none":
             raise ValueError("Demo này cần checkpoint G-NSR đầy đủ (ablation='none').")
-        if device == "cuda" and not torch.cuda.is_available():
-            raise ValueError("Máy hiện tại không có CUDA khả dụng; hãy chọn CPU.")
-        self.tokenizer = AutoTokenizer.from_pretrained(assets, local_files_only=True)
-        self.model = RelationClassifier(args, encoder_config=AutoConfig.from_pretrained(assets, local_files_only=True))
-        self.model.encoder.resize_token_embeddings(len(self.tokenizer))
-        self.model.load_state_dict(state["model_state_dict"], strict=True)
+        gate_type = _detect_gate_type(state_dict)
+        self.tokenizer, encoder_config = _load_tokenizer_and_config(path, getattr(args, "encoder_name", None))
+        emb_weight = state_dict.get("encoder.embeddings.word_embeddings.weight")
+        if emb_weight is not None and emb_weight.shape[0] != len(self.tokenizer):
+            raise ValueError(
+                f"Kích thước từ vựng checkpoint ({emb_weight.shape[0]}) không khớp tokenizer ({len(self.tokenizer)})."
+            )
+        self.model = RelationClassifier(args, encoder_config=encoder_config, gate_type=gate_type)
+        try:
+            self.model.encoder.resize_token_embeddings(len(self.tokenizer), mean_resizing=False)
+        except TypeError:
+            self.model.encoder.resize_token_embeddings(len(self.tokenizer))
+        self.model.load_state_dict(state_dict, strict=True)
         self.model.to(device).eval()
         self.device = device
         self.max_length = min(getattr(args, "max_length", 512), self.model.encoder.config.max_position_embeddings)
         self.lock = threading.Lock()
-        self.metadata = {"checkpoint": str(path), "dataset": getattr(args, "dataset", None),
-                         "epoch": state.get("epoch"), "dev_f1": state.get("dev_f1"),
-                         "train_labels": state.get("train_labels"), "device": device,
-                         "checkpoint_sha256": self._digest(path)}
+        source_split = state.get("source_split") if isinstance(state.get("source_split"), dict) else {}
+        train_labels = state.get("train_labels") if isinstance(state.get("train_labels"), list) else source_split.get("train_relations")
+        dev_labels = state.get("dev_labels") if isinstance(state.get("dev_labels"), list) else source_split.get("dev_relations")
+        dev_metrics = state.get("dev_metrics") if isinstance(state.get("dev_metrics"), dict) else {}
+        dev_f1 = state.get("dev_f1") if state.get("dev_f1") is not None else dev_metrics.get("f1")
+        self.metadata = {
+            "checkpoint": str(path),
+            "checkpoint_name": path.name,
+            "dataset": getattr(args, "dataset", None),
+            "protocol": state.get("protocol"),
+            "encoder_name": getattr(args, "encoder_name", None),
+            "gate_type": gate_type,
+            "seed": state.get("seed", getattr(args, "seed", None)),
+            "epoch": state.get("epoch"),
+            "num_epochs_trained": state.get("num_epochs_trained"),
+            "dev_f1": dev_f1,
+            "train_labels": train_labels,
+            "dev_labels": dev_labels,
+            "device": device,
+            "checkpoint_sha256": self._digest(path),
+        }
 
     @staticmethod
     def _digest(path):
@@ -173,40 +277,55 @@ class CheckpointEngine:
                 digest.update(block)
         return digest.hexdigest()
 
-    def run(self, evidence, schemas, mode="global"):
+    def _serialize_shared_encoding(self, shared_tensors, batch):
+        ordinary = ("head", "tail", "relation", "entities", "query", "key")
+        encoding = {key: summarize_vectors(shared_tensors[key].detach().float().cpu().numpy(), 16)
+                    for key in ordinary}
+        # A few unpooled coordinates let the UI show an exact worked dot
+        # product. Multiplying two mean-pooled coordinates would be wrong.
+        for key in ("query", "key"):
+            encoding[key + "_sample"] = shared_tensors[key][:, :4].detach().float().cpu().tolist()
+        for key in ("token_vectors", "boundary_vectors", "context_vectors"):
+            values = shared_tensors[key].detach().float().cpu().numpy()
+            n_props, n_tokens, hidden = values.shape
+            encoding[key] = np.asarray(summarize_vectors(values.reshape(-1, hidden), 8)).reshape(n_props, n_tokens, -1).tolist()
+        encoding["context_indices"] = shared_tensors["context_indices"].detach().cpu().tolist()
+        encoding["classifier_bias"] = float(self.model.classifier.bias.detach().cpu().item())
+        encoding["implication_logits"] = shared_tensors["implication_logits"].detach().float().cpu().tolist()
+        encoding["boundaries"] = batch["boundaries"].detach().cpu().tolist()
+        encoding["tokens"] = [self.tokenizer.convert_ids_to_tokens(ids[mask.bool()].detach().cpu().tolist())
+                              for ids, mask in zip(batch["input_ids"], batch["attention_mask"])]
+        encoding["hidden_size"] = self.model.encoder.config.hidden_size
+        encoding["kind"] = "checkpoint"
+        return encoding
+
+    def run_pair(self, evidence, schemas, modes=("global", "within_sentence")):
         validate_request(evidence, schemas)
         batch, props = encode_inputs(self.tokenizer, evidence, schemas, self.max_length)
         batch = {key: value.to(self.device) for key, value in batch.items()}
-        with self.lock:
-            tensors = forward_trace(self.model, batch, [p["evidence_id"] for p in props], mode, include_encoding=True)
-            encoded_tensors = tensors.pop("encoding")
-            ordinary = ("head", "tail", "relation", "entities", "query", "key")
-            encoding = {key: summarize_vectors(encoded_tensors[key].detach().float().cpu().numpy(), 16)
-                        for key in ordinary}
-            # A few unpooled coordinates let the UI show an exact worked dot
-            # product. Multiplying two mean-pooled coordinates would be wrong.
-            for key in ("query", "key"):
-                encoding[key + "_sample"] = encoded_tensors[key][:, :4].detach().float().cpu().tolist()
-            for key in ("token_vectors", "boundary_vectors", "context_vectors"):
-                values = encoded_tensors[key].detach().float().cpu().numpy()
-                n_props, n_tokens, hidden = values.shape
-                encoding[key] = np.asarray(summarize_vectors(values.reshape(-1, hidden), 8)).reshape(n_props, n_tokens, -1).tolist()
-            encoding["context_indices"] = encoded_tensors["context_indices"].detach().cpu().tolist()
-            contributions = encoded_tensors["classifier_contributions"].detach().float().cpu().numpy()
-            encoding["classifier_contributions"] = np.stack(
-                [part.sum(axis=-1) for part in np.array_split(contributions, min(32, contributions.shape[-1]), axis=-1)], axis=-1).tolist()
-            encoding["classifier_bias"] = float(self.model.classifier.bias.detach().cpu().item())
-            encoding["implication_logits"] = encoded_tensors["implication_logits"].detach().float().cpu().tolist()
-            encoding["boundaries"] = batch["boundaries"].detach().cpu().tolist()
-            encoding["tokens"] = [self.tokenizer.convert_ids_to_tokens(ids[mask.bool()].detach().cpu().tolist())
-                                  for ids, mask in zip(batch["input_ids"], batch["attention_mask"])]
-            encoding["hidden_size"] = self.model.encoder.config.hidden_size
-            encoding["kind"] = "checkpoint"
-            arrays = {key: value.detach().float().cpu().numpy() for key, value in tensors.items()}
+        groups = [p["evidence_id"] for p in props]
         train_labels = self.metadata["train_labels"]
         metadata = dict(self.metadata)
         metadata["zero_shot_verified"] = isinstance(train_labels, list) and not set(train_labels).intersection(s.relation for s in schemas)
         metadata["seen_candidate_labels"] = None if train_labels is None else sorted(set(train_labels).intersection(s.relation for s in schemas))
-        result = make_trace(evidence, schemas, props, mode=mode, backend="checkpoint", metadata=metadata, **arrays)
-        result["encoding"] = encoding
-        return result
+
+        results = {}
+        with self.lock:
+            encoded = _encode_local(self.model, batch, include_encoding=True)
+            base_encoding = self._serialize_shared_encoding(encoded["shared_encoding"], batch)
+            for mode in modes:
+                tensors = _reason_from_local(self.model, encoded, groups, mode=mode, include_encoding=True)
+                encoded_tensors = tensors.pop("encoding")
+                contributions = encoded_tensors["classifier_contributions"].detach().float().cpu().numpy()
+                mode_encoding = dict(base_encoding)
+                mode_encoding["classifier_contributions"] = np.stack(
+                    [part.sum(axis=-1) for part in np.array_split(contributions, min(32, contributions.shape[-1]), axis=-1)], axis=-1
+                ).tolist()
+                arrays = {key: value.detach().float().cpu().numpy() for key, value in tensors.items()}
+                result = make_trace(evidence, schemas, props, mode=mode, backend="checkpoint", metadata=dict(metadata), **arrays)
+                result["encoding"] = mode_encoding
+                results[mode] = result
+        return results
+
+    def run(self, evidence, schemas, mode="global"):
+        return self.run_pair(evidence, schemas, modes=(mode,))[mode]

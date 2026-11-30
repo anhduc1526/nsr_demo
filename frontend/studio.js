@@ -16,15 +16,53 @@ const STEPS = [
   {name:"BERT",title:"Mã hóa câu và schema",hint:"Tách mảnh từ → dãy số"},
   {name:"Đặc trưng",title:"Lấy đặc trưng thực thể và quan hệ",hint:"Bấm H / T / Schema để xem từng nhánh"},
   {name:"Vector mệnh đề",title:"Lọc và ghép các đặc trưng",hint:"Sign (+) · Sign (−) → vector mệnh đề"},
-  {name:"Liên kết",title:"Tính liên kết giữa các mệnh đề",hint:"Một liên kết / Cả mạng · Kéo nút trong mạng"},
+  {name:"Liên kết",title:"Tính liên kết giữa các mệnh đề",hint:"Một liên kết · Cả mạng · Ma trận X-Ray (Hình 5)"},
   {name:"Bằng chứng",title:"Cộng thông tin từ các nguồn",hint:"Bấm một ô số để theo dõi phép nhân và cộng"},
   {name:"Gate",title:"Trộn thông tin riêng và chung",hint:"Bấm một ô số để xem hai phần được trộn"},
   {name:"Chấm điểm",title:"Chấm điểm hai nhánh",hint:"Cùng một classifier cho + và −"},
   {name:"Kết quả",title:"Chọn quan hệ có hiệu điểm lớn nhất",hint:"Điểm (+) − điểm (−) → argmax"}
 ];
 const STEP_SECONDS=6, DURATION=STEPS.length*STEP_SECONDS;
-const FRIENDLY = {"mouth of the watercourse":"Đổ vào", "located in or next to body of water":"Nằm cạnh", developer:"Phát triển",publisher:"Phát hành",manufacturer:"Sản xuất"};
-const state = {bundle:null,config:null,cases:[],schemas:[],selected:0,mode:"global",time:0,playing:false,speed:1,step:-1,matrix:false,pending:null,ack:null,positions:{},drag:null,edges:[],evidencePage:0,dimension:0,featureFocus:'head',linkView:'network',sourceRank:0,stopAt:null,started:false,reduced:matchMedia("(prefers-reduced-motion: reduce)").matches};
+const FRIENDLY = {
+  "mouth of the watercourse":"Đổ vào",
+  "located in or next to body of water":"Nằm cạnh vùng nước",
+  developer:"Phát triển",
+  publisher:"Phát hành",
+  manufacturer:"Sản xuất",
+  "mountain range":"Dãy núi",
+  operator:"Đơn vị vận hành",
+  movement:"Trào lưu",
+  "participant of":"Tham dự sự kiện",
+  "heritage designation":"Danh hiệu di sản",
+  author:"Tác giả",
+  "stock exchange":"Sàn chứng khoán",
+  "director of photography":"Đạo diễn hình ảnh",
+  employer:"Nơi làm việc",
+  "production company":"Hãng sản xuất",
+  "award received":"Giải thưởng",
+  "cast member":"Diễn viên",
+  "cause of death":"Nguyên nhân mất",
+  "member of sports team":"Đội thể thao",
+  "parent organization":"Tổ chức mẹ",
+  "product or material produced":"Sản phẩm tạo ra",
+  producer:"Nhà sản xuất",
+  industry:"Ngành nghề",
+  "material used":"Chất liệu",
+  "present in work":"Xuất hiện trong tác phẩm",
+  "ethnic group":"Nhóm dân tộc",
+  "parent taxon":"Đơn vị phân loại cha",
+  causative_agent_of:"Tác nhân gây bệnh",
+  ingredient_of:"Thành phần của",
+  is_normal_tissue_origin_of_disease:"Mô gốc của bệnh",
+  is_primary_anatomic_site_of_disease:"Vị trí giải phẫu của bệnh",
+  gene_found_in_organism:"Gen/protein trong sinh vật",
+  gene_plays_role_in_process:"Gen tham gia quá trình",
+  biological_process_involves_gene_product:"Quá trình liên quan sản phẩm gen",
+  classified_as:"Phân loại là",
+  inheritance_type_of:"Kiểu di truyền",
+  occurs_in:"Xảy ra tại"
+};
+const state = {bundle:null,config:null,cases:[],schemas:[],detectedCheckpoints:[],view:"io",selected:0,mode:"global",time:0,playing:false,speed:1,step:-1,matrix:false,matrixSort:"xray",pending:null,ack:null,positions:{},drag:null,edges:[],evidencePage:0,dimension:0,featureFocus:'head',linkView:'network',sourceRank:0,stopAt:null,started:false,reduced:matchMedia("(prefers-reduced-motion: reduce)").matches};
 const esc = value => String(value??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const text = (x,y,value,size=16,color=COLOR.text,anchor="start",extra="") => `<text x="${x}" y="${y}" fill="${color}" font-size="${size}" text-anchor="${anchor}" ${!extra.includes("class=")&&/^(?:[−-]?\d|p\d|E\d|×|\[|W[ᵢij])/.test(String(value))?'class="svg-mono"':''} ${extra}>${esc(value)}</text>`;
 const measureContext=document.createElement('canvas').getContext('2d');
@@ -41,7 +79,45 @@ const prop = () => trace().propositions[state.selected];
 const evidenceIndex = () => trace().evidence.findIndex(e=>e.id===prop().evidence_id);
 function hypothesis(index=state.selected,html=false){
   const t=trace(),p=t.propositions[index],e=t.evidence.find(e=>e.id===p.evidence_id);
-  const verbs={"mouth of the watercourse":["đổ vào","không đổ vào"],"located in or next to body of water":["nằm trong hoặc cạnh","không nằm trong hoặc cạnh"],developer:["được phát triển bởi","không được phát triển bởi"],publisher:["được phát hành bởi","không được phát hành bởi"],manufacturer:["được sản xuất bởi","không được sản xuất bởi"]};
+  const verbs={
+    "mouth of the watercourse":["đổ vào","không đổ vào"],
+    "located in or next to body of water":["nằm trong hoặc cạnh","không nằm trong hoặc cạnh"],
+    developer:["được phát triển bởi","không được phát triển bởi"],
+    publisher:["được phát hành bởi","không được phát hành bởi"],
+    manufacturer:["được sản xuất bởi","không được sản xuất bởi"],
+    "mountain range":["thuộc dãy núi","không thuộc dãy núi"],
+    operator:["được vận hành bởi","không được vận hành bởi"],
+    movement:["gắn với trào lưu","không gắn với trào lưu"],
+    "participant of":["tham gia","không tham gia"],
+    "heritage designation":["được công nhận là","không được công nhận là"],
+    author:["được viết bởi","không được viết bởi"],
+    "stock exchange":["được niêm yết trên","không được niêm yết trên"],
+    "director of photography":["có đạo diễn hình ảnh là","không có đạo diễn hình ảnh là"],
+    employer:["làm việc cho","không làm việc cho"],
+    "production company":["được sản xuất bởi","không được sản xuất bởi"],
+    "award received":["nhận giải thưởng","không nhận giải thưởng"],
+    "cast member":["có diễn viên","không có diễn viên"],
+    "cause of death":["qua đời vì","không qua đời vì"],
+    "member of sports team":["là thành viên đội","không là thành viên đội"],
+    "parent organization":["có tổ chức mẹ là","không có tổ chức mẹ là"],
+    "product or material produced":["sản xuất","không sản xuất"],
+    producer:["được sản xuất bởi","không được sản xuất bởi"],
+    industry:["hoạt động trong ngành","không hoạt động trong ngành"],
+    "material used":["được làm từ","không được làm từ"],
+    "present in work":["xuất hiện trong","không xuất hiện trong"],
+    "ethnic group":["thuộc dân tộc","không thuộc dân tộc"],
+    "parent taxon":["có phân loại cha là","không có phân loại cha là"],
+    causative_agent_of:["được gây ra bởi","không được gây ra bởi"],
+    ingredient_of:["có thành phần là","không có thành phần là"],
+    is_normal_tissue_origin_of_disease:["khởi phát từ mô","không khởi phát từ mô"],
+    is_primary_anatomic_site_of_disease:["có vị trí giải phẫu chính tại","không có vị trí giải phẫu chính tại"],
+    gene_found_in_organism:["chứa gen/protein","không chứa gen/protein"],
+    gene_plays_role_in_process:["là quá trình sinh học có vai trò của gen/protein","không phải quá trình sinh học có vai trò của gen/protein"],
+    biological_process_involves_gene_product:["liên quan đến sản phẩm gen","không liên quan đến sản phẩm gen"],
+    classified_as:["là phân loại sinh học của","không là phân loại sinh học của"],
+    inheritance_type_of:["có kiểu di truyền là","không có kiểu di truyền là"],
+    occurs_in:["là vị trí/sinh vật xảy ra của","không là vị trí/sinh vật xảy ra của"]
+  };
   const verb=verbs[p.relation]?.[p.positive?0:1] || `${p.positive?"có":"không có"} quan hệ “${p.relation}” với`;
   return html?`<strong>${esc(e.head)}</strong> ${esc(verb)} <strong>${esc(e.tail)}</strong>.`:`${e.head} ${verb} ${e.tail}.`;
 }
@@ -63,7 +139,7 @@ function notify(message,error=false){$("toast").textContent=message;$("toast").c
 function requestRun(next){
   if(state.pending)return;
   state.pending=`${Date.now()}-${Math.random().toString(36).slice(2)}`;
-  state.playing=false;state.config=next;$("app").classList.add("busy");renderCards();renderPlayer();
+  state.playing=false;state.config=next;$("app").classList.add("busy");renderCards();renderPlayer();renderIOFooter();
   tell("streamlit:setComponentValue",{dataType:"json",value:{id:state.pending,action:"run",config:next}});
   notify("Đang cập nhật mạng suy luận…");
 }
@@ -72,25 +148,62 @@ function receive(args){
   const changed=state.ack!==args.ack;
   const oldSelected=state.bundle?prop().id:null;
   state.bundle=args.bundle;state.cases=args.cases;state.schemas=args.available_schemas;
+  state.logInsights=args.log_insights||null;
+  state.detectedCheckpoints=args.detected_checkpoints||[];
+  const ckptList=$("checkpointOptions");
+  if(ckptList)ckptList.innerHTML=state.detectedCheckpoints.map(p=>`<option value="${esc(p)}"></option>`).join("");
   if(changed||!state.config){
     state.config=clone(args.config);state.ack=args.ack;state.pending=null;$("app").classList.remove("busy");
     state.selected=Math.max(0,trace().propositions.findIndex(p=>p.id===oldSelected));
     state.positions={};
-    if(args.error){notify(args.error,true);}else{$("toast").hidden=true;}
+    syncIODraftFromConfig();
+    if(args.error){ioState.autoPlayAfterRun=false;notify(args.error,true);}else{$("toast").hidden=true;}
   }
-  $("sourceBadge").textContent=state.bundle.global.backend==="checkpoint"?"Checkpoint G-NSR":"Mô phỏng";
-  $("sourceBadge").className="source-badge"+(state.bundle.global.backend==="checkpoint"?" checkpoint":"");
-  $("sourceBadge").title=state.bundle.global.backend==="checkpoint"?"Trọng số checkpoint G-NSR đã được nạp":"Encoder từ khóa minh họa; chưa nạp trọng số huấn luyện.";
-  $("caseSelect").innerHTML=state.cases.map((c,i)=>`<option value="${i}" ${c.name===state.config.case_name?"selected":""}>${esc(c.name)}</option>`).join("");
-  if(!state.started){state.started=true;state.stopAt=STEP_SECONDS-.001;state.playing=!state.reduced;}
-  renderCards();renderScene();renderInspector();renderPlayer();resize();
+  const backend=state.bundle.global.backend,meta=state.bundle.global.metadata||{};
+  if(backend==="checkpoint"){
+    const devF1=typeof meta.dev_f1==="number"?` · dev F1 ${(meta.dev_f1*100).toFixed(2)}%`:"";
+    const modelName=meta.checkpoint_name||"checkpoint";
+    const backbone=meta.encoder_name||"BERT";
+    if(meta.zero_shot_verified===true){
+      $("sourceBadge").textContent="Checkpoint · Zero-shot";
+      $("sourceBadge").className="source-badge checkpoint zero-shot";
+      $("sourceBadge").title=`${modelName} (${backbone}${devF1}) — Toàn bộ nhãn ứng viên đều chưa từng thấy khi huấn luyện.`;
+    }else if(Array.isArray(meta.seen_candidate_labels)&&meta.seen_candidate_labels.length>0){
+      $("sourceBadge").textContent="Checkpoint · Đã học";
+      $("sourceBadge").className="source-badge checkpoint seen";
+      $("sourceBadge").title=`${modelName} (${backbone}${devF1}) — Nhãn có trong tập train: ${meta.seen_candidate_labels.join(", ")}.`;
+    }else{
+      $("sourceBadge").textContent="Checkpoint G-NSR";
+      $("sourceBadge").className="source-badge checkpoint";
+      $("sourceBadge").title=`Trọng số checkpoint G-NSR đã được nạp (${modelName}${devF1}).`;
+    }
+  }else{
+    $("sourceBadge").textContent="Mô phỏng";
+    $("sourceBadge").className="source-badge";
+    $("sourceBadge").title="Encoder từ khóa minh họa; chưa nạp trọng số huấn luyện.";
+  }
+  const matchedCase=state.cases.some(c=>c.name===state.config.case_name);
+  const customOpt=!matchedCase&&state.config.case_name?`<option value="__custom__" selected disabled hidden>${esc(state.config.case_name)}</option>`:"";
+  const optHTML=c=>`<option value="${state.cases.indexOf(c)}" ${c.name===state.config.case_name?"selected":""}>${esc(c.name)}</option>`;
+  const mainCases=state.cases.filter(c=>c.category!=="error"),errCases=state.cases.filter(c=>c.category==="error");
+  $("caseSelect").innerHTML=customOpt
+    +(mainCases.length?`<optgroup label="Thành công &amp; Minh họa">${mainCases.map(optHTML).join("")}</optgroup>`:"")
+    +(errCases.length?`<optgroup label="Phân tích lỗi thực tế (từ Log)">${errCases.map(optHTML).join("")}</optgroup>`:"");
+  if(!state.started){state.started=true;if(state.view==="pipeline"){state.stopAt=STEP_SECONDS-.001;state.playing=!state.reduced;}}
+  if(changed&&ioState.autoPlayAfterRun&&!args.error){
+    ioState.autoPlayAfterRun=false;
+    const targetId=ioState.activeCardId||trace().evidence[0]?.id;
+    startLivePipeline(winningPropIndexForCard(targetId),true);
+    return;
+  }
+  renderIOWorkbench();renderCards();renderScene();renderInspector();renderPlayer();resize();
 }
 window.addEventListener("message",event=>{if(event.source===parent&&event.data?.type==="streamlit:render")receive(event.data.args);});
 
 function finishScene(){state.playing=false;state.stopAt=null;state.time=(Math.max(0,state.step)+1)*STEP_SECONDS-.001;}
 function selectProp(index){const previous=state.step===5&&state.linkView!=="pair"&&!state.matrix?positionNodes(visibleNodes()):null;finishScene();state.selected=index;state.sourceRank=0;const cardIndex=state.config.cards.findIndex(c=>c.id===prop().evidence_id);state.evidencePage=Math.floor(Math.max(0,cardIndex)/cardsPerPage());renderInspector();renderScene(false);renderCards();if(previous&&!state.reduced){$("sceneContent").querySelectorAll('[data-node]').forEach(el=>{const prior=previous[+el.dataset.node];if(prior)el.animate([{transform:`translate(${prior.x-Number(el.dataset.x)}px,${prior.y-Number(el.dataset.y)}px)`},{transform:'translate(0,0)'}],{duration:480,easing:'cubic-bezier(.2,.8,.2,1)'});});$("sceneContent").querySelector('.scene-wires').animate([{opacity:0},{opacity:0,offset:.45},{opacity:1}],{duration:480});}}
 function selectEvidence(id){const index=trace().propositions.findIndex(p=>p.evidence_id===id&&p.positive);if(index>=0)selectProp(index);}
-function setMode(mode){finishScene();state.mode=mode;renderScene(false);renderInspector();renderCards();}
+function setMode(mode){finishScene();state.mode=mode;renderScene(false);renderInspector();renderCards();renderIOOutput();}
 function setTime(t,pause=true){state.time=Math.max(0,Math.min(DURATION-.001,t));if(pause){state.playing=false;state.stopAt=null;}const step=Math.min(STEPS.length-1,Math.floor(state.time/STEP_SECONDS));if(step!==state.step){state.step=step;renderScene();renderInspector();}Motion.update();renderPlayer();}
 function goStep(step){setTime(step*STEP_SECONDS+(state.reduced?STEP_SECONDS-.001:0));state.stopAt=(step+1)*STEP_SECONDS-.001;state.playing=!state.reduced;renderPlayer();}
 function play(){if(state.playing){state.playing=false;}else{if(state.time>=DURATION-.1)setTime(0);else if(state.time%STEP_SECONDS>STEP_SECONDS-.03)setTime(state.step*STEP_SECONDS);state.stopAt=null;state.playing=true;}renderPlayer();}
@@ -169,11 +282,169 @@ function graphScene(){
   out+=text(500,480,`${indices.length} nút hiển thị · Mũi tên đậm hơn có trọng số lớn hơn`,14,COLOR.muted,"middle");
   return out;
 }
+function classifyPropositionTruth(t){
+  const predByEv=Object.fromEntries(t.evidence.map((e,ei)=>[e.id,t.predictions[ei]?.relation]));
+  return t.propositions.map(p=>p.relation===predByEv[p.evidence_id]?p.positive:!p.positive);
+}
+function classifyPropositionGoldTruth(t){
+  const refByEv=Object.fromEntries(t.evidence.map((e,ei)=>{
+    const g=typeof goldForEvidence==='function'?goldForEvidence(t,ei):null;
+    const ref=(g&&t.relations.includes(g))?g:t.predictions[ei]?.relation;
+    return [e.id,ref];
+  }));
+  return t.propositions.map(p=>p.relation===refByEv[p.evidence_id]?p.positive:!p.positive);
+}
+function matrixIndices(t,truth){
+  const size=t.propositions.length;
+  if(size<=48)return [...Array(size).keys()];
+  const trueIdx=[],falseIdx=[];
+  for(let i=0;i<size;i++)(truth[i]?trueIdx:falseIdx).push(i);
+  const half=24;
+  return [...trueIdx.slice(0,half),...falseIdx.slice(0,half)];
+}
+function quadrantStats(W,truth,rowTrue,colTrue){
+  let sum=0,count=0,high=0;
+  for(let i=0;i<W.length;i++){
+    if(truth[i]!==rowTrue)continue;
+    for(let j=0;j<W[i].length;j++){
+      if(i===j||truth[j]!==colTrue)continue;
+      const w=W[i][j];
+      sum+=w;count++;if(w>.5)high++;
+    }
+  }
+  return {mean:count?sum/count:0,count,high};
+}
 function matrixScene(){
-  const t=trace(),indices=visibleNodes(),n=indices.length,cell=Math.min(30,350/n),size=n*cell,x=(1000-size)/2,y=55;let out="";
-  out+=text(500,25,"Mỗi ô: trọng số từ cột nguồn j vào hàng đích i",14,COLOR.muted,"middle");
-  indices.forEach((i,row)=>{out+=text(x-12,y+row*cell+cell*.7,`p${i+1}`,Math.min(12,cell*.7),i===state.selected?COLOR.accent:COLOR.muted,"end");indices.forEach((j,col)=>{const w=t.weights[i][j];out+=`<rect class="matrix-cell" data-target="${i}" data-source="${j}" x="${x+col*cell}" y="${y+row*cell}" width="${cell-2}" height="${cell-2}" rx="2" fill="${COLOR.accent}" fill-opacity="${.025+.92*w}" role="button" tabindex="0" aria-label="p${j+1} vào p${i+1}, trọng số ${fmt(w)}"><title>p${j+1} → p${i+1}: ${fmt(w)}</title></rect>`;});});
-  out+=text(500,465,"Hàng không chuẩn hóa · Đường chéo bằng 0",13,COLOR.muted,"middle");return out;
+  const t=trace();
+  const hasAnyGold=t.evidence.some((_,ei)=>{
+    const g=typeof goldForEvidence==='function'?goldForEvidence(t,ei):null;
+    return g&&t.relations.includes(g);
+  });
+  let sortMode=state.matrixSort||'xray';
+  if(!hasAnyGold&&sortMode==='gold')sortMode='xray';
+  const truth=sortMode==='gold'?classifyPropositionGoldTruth(t):classifyPropositionTruth(t);
+  const baseIndices=matrixIndices(t,truth);
+  const linkTabs=[{value:'pair',label:'Một liên kết'},{value:'network',label:'Cả mạng'},{value:'matrix',label:'Ma trận X-Ray'}];
+  const sortTabs=hasAnyGold
+    ?[{value:'xray',label:'Dự đoán (T̂/F̂)'},{value:'gold',label:'Nhãn chuẩn (T*/F*)'},{value:'index',label:'Thứ tự p1..pK'}]
+    :[{value:'xray',label:'X-Ray (T / F)'},{value:'index',label:'Thứ tự p1..pK'}];
+  let out=sceneTabs(linkTabs,'linkView',20,5,128,8)
+    +(hasAnyGold?sceneTabs(sortTabs,'matrixSort',610,5,118,6):sceneTabs(sortTabs,'matrixSort',684,5,136,8));
+
+  if(sortMode==='index'){
+    const n=baseIndices.length,size=356,cell=size/n,x=(1000-size)/2,y=84;
+    out+=text(500,66,`Ma trận liên kết theo thứ tự gốc (${n} mệnh đề)`,13,COLOR.muted,"middle",'class="xray-txt"');
+    out+=`<rect x="${x-2}" y="${y-2}" width="${size+4}" height="${size+4}" rx="4" fill="var(--bg)" stroke="var(--border)"/>`;
+    baseIndices.forEach((i,row)=>{
+      if(n<=24||i===state.selected){
+        out+=text(x-10,y+row*cell+cell*.68,`p${i+1}`,Math.min(11,cell*.7),i===state.selected?COLOR.accent:COLOR.muted,"end",'class="svg-mono xray-txt"');
+      }
+      baseIndices.forEach((j,col)=>{
+        const w=t.weights[i][j];
+        const isSelf=i===j;
+        const fill=isSelf?"var(--border)":COLOR.accent;
+        const op=isSelf?.35:(.04+.9*w);
+        out+=`<rect class="matrix-cell" data-target="${i}" data-source="${j}" x="${x+col*cell+.8}" y="${y+row*cell+.8}" width="${Math.max(1,cell-1.6)}" height="${Math.max(1,cell-1.6)}" rx="1.5" fill="${fill}" fill-opacity="${op.toFixed(3)}" role="button" tabindex="0" aria-label="p${i+1} tới p${j+1}, trọng số ${fmt(w)}"><title>p${i+1} → p${j+1}: ${fmt(w)}</title></rect>`;
+      });
+    });
+    out+=text(500,476,"Hàng i → cột j · Đường chéo Wᵢᵢ = 0 · Bấm ô bất kỳ để xem cặp mệnh đề",12.5,COLOR.muted,"middle",'class="xray-txt"');
+    return out;
+  }
+
+  const trueIdx=baseIndices.filter(i=>truth[i]),falseIdx=baseIndices.filter(i=>!truth[i]);
+  const ordered=[...trueIdx,...falseIdx],n=ordered.length,split=trueIdx.length;
+  const x=74,y=86,size=356,cell=size/n,splitPx=split*cell;
+  const isGoldMode=sortMode==='gold';
+  const tTag=isGoldMode?'T*':'T̂',fTag=isGoldMode?'F*':'F̂';
+
+  // Axis headers for T and F blocks
+  if(split>0){
+    out+=text(x+splitPx/2,y-12,`${tTag} · Đúng (${split})`,11.5,COLOR.accent,"middle",'class="svg-mono xray-txt" font-weight="600"');
+    out+=text(x-42,y+splitPx/2+4,tTag,12,COLOR.accent,"middle",'class="svg-mono xray-txt" font-weight="700"');
+  }
+  if(n-split>0){
+    out+=text(x+splitPx+(size-splitPx)/2,y-12,`${fTag} · Sai (${n-split})`,11.5,COLOR.negative,"middle",'class="svg-mono xray-txt" font-weight="600"');
+    out+=text(x-42,y+splitPx+(size-splitPx)/2+4,fTag,12,COLOR.negative,"middle",'class="svg-mono xray-txt" font-weight="700"');
+  }
+  out+=`<rect x="${x-2}" y="${y-2}" width="${size+4}" height="${size+4}" rx="4" fill="var(--bg)" stroke="var(--border)"/>`;
+
+  ordered.forEach((i,row)=>{
+    const rT=truth[i];
+    if(n<=24||i===state.selected){
+      out+=text(x-7,y+row*cell+cell*.68,`p${i+1}`,Math.min(10,cell*.68),i===state.selected?COLOR.text:(rT?COLOR.accent:COLOR.negative),"end",'class="svg-mono xray-txt"');
+    }
+    ordered.forEach((j,col)=>{
+      const cT=truth[j],w=t.weights[i][j],isSelf=i===j,isTF=rT&&!cT;
+      let fill,op;
+      if(isSelf){fill="var(--border)";op=.3;}
+      else if(isTF){
+        if(w>.5){fill="var(--signal-error)";op=.35+.6*w;}
+        else if(w>.08){fill=COLOR.negative;op=.25+.65*w;}
+        else{fill=COLOR.accent;op=.03+.85*w;}
+      }else{
+        fill=COLOR.accent;
+        op=.03+.91*w;
+      }
+      out+=`<rect class="matrix-cell" data-target="${i}" data-source="${j}" x="${x+col*cell+.6}" y="${y+row*cell+.6}" width="${Math.max(1,cell-1.2)}" height="${Math.max(1,cell-1.2)}" rx="1.2" fill="${fill}" fill-opacity="${op.toFixed(3)}" role="button" tabindex="0" aria-label="p${i+1} tới p${j+1}, trọng số ${fmt(w)}"><title>p${i+1} (${rT?tTag:fTag}) → p${j+1} (${cT?tTag:fTag}): ${w.toFixed(4)}</title></rect>`;
+    });
+  });
+
+  if(split>0&&split<n){
+    out+=`<line x1="${x+splitPx}" y1="${y-4}" x2="${x+splitPx}" y2="${y+size+4}" stroke="var(--wire-strong)" stroke-width="1.2" stroke-dasharray="4 3"/>`;
+    out+=`<line x1="${x-4}" y1="${y+splitPx}" x2="${x+size+4}" y2="${y+splitPx}" stroke="var(--wire-strong)" stroke-width="1.2" stroke-dasharray="4 3"/>`;
+    const tfFrameColor=quadrantStats(t.weights,truth,true,false).mean>=.08?"var(--signal-error)":COLOR.negative;
+    out+=`<rect x="${x+splitPx+.5}" y="${y+.5}" width="${Math.max(1,size-splitPx-1)}" height="${Math.max(1,splitPx-1)}" fill="none" stroke="${tfFrameColor}" stroke-width="1.4" stroke-dasharray="4 3" pointer-events="none"/>`;
+  }
+
+  // Right X-Ray 4-quadrant breakdown panel
+  const sTT=quadrantStats(t.weights,truth,true,true);
+  const sTF=quadrantStats(t.weights,truth,true,false);
+  const sFT=quadrantStats(t.weights,truth,false,true);
+  const sFF=quadrantStats(t.weights,truth,false,false);
+  const px=472,pw=504,cw=244,ch=126,gap=16;
+  const heading=isGoldMode?"X-Ray · Đối chiếu Nhãn chuẩn (T* / F*)":"X-Ray · Bảng chân trị kéo theo (Hình 5)";
+  out+=text(px,72,heading,14,COLOR.text,"start",'class="xray-txt" font-weight="650"');
+  const tfBroken=sTF.mean>=.08||sTF.high>0;
+  const cards=[
+    {title:`${tTag} → ${tTag}`,val:sTT.mean,sub:"Đúng kéo theo Đúng",col:COLOR.accent,gx:px,gy:86,forbidden:false,broken:false},
+    {title:`${tTag} → ${fTag} (Bị cấm)`,val:sTF.mean,sub:tfBroken?`Vi phạm: ${sTF.high}/${sTF.count} ô > 0.5 (sụp đổ)`:"Đúng ↛ Sai (triệt tiêu)",col:tfBroken?"var(--signal-error)":COLOR.negative,gx:px+cw+gap,gy:86,forbidden:true,broken:tfBroken},
+    {title:`${fTag} → ${tTag}`,val:sFT.mean,sub:"Principle of Explosion",col:COLOR.accent,gx:px,gy:86+ch+gap,forbidden:false,broken:false},
+    {title:`${fTag} → ${fTag}`,val:sFF.mean,sub:"Principle of Explosion",col:COLOR.accent,gx:px+cw+gap,gy:86+ch+gap,forbidden:false,broken:false},
+  ];
+  cards.forEach(c=>{
+    const border=c.forbidden?(c.broken?"var(--signal-error)":COLOR.negative):"var(--border)";
+    const badgeFill=c.forbidden?"var(--bg)":"var(--elevated)";
+    const titleCol=c.forbidden?(c.broken?"var(--signal-error)":COLOR.negative):COLOR.text;
+    const numCol=c.forbidden?(c.broken?"var(--signal-error)":COLOR.negative):COLOR.accent;
+    out+=`<g>
+      <rect x="${c.gx}" y="${c.gy}" width="${cw}" height="${ch}" rx="6" fill="${badgeFill}" stroke="${border}" stroke-width="${c.forbidden?1.5:1}" ${c.forbidden?'stroke-dasharray="4 3"':''}/>
+      <text x="${c.gx+14}" y="${c.gy+25}" fill="${titleCol}" font-size="12" font-weight="650" class="svg-mono xray-txt">${esc(c.title)}</text>
+      <text x="${c.gx+14}" y="${c.gy+64}" fill="${numCol}" font-size="27" font-weight="700" class="svg-mono xray-txt">${c.val.toFixed(4)}</text>
+      <rect x="${c.gx+14}" y="${c.gy+80}" width="${cw-28}" height="5" rx="2.5" fill="var(--border)"/>
+      <rect x="${c.gx+14}" y="${c.gy+80}" width="${Math.max(2,(cw-28)*Math.max(0,Math.min(1,c.val))).toFixed(1)}" height="5" rx="2.5" fill="${c.col}"/>
+      <text x="${c.gx+14}" y="${c.gy+107}" fill="${c.broken?"var(--signal-error)":COLOR.muted}" font-size="11" class="xray-txt">${esc(c.sub)}</text>
+    </g>`;
+  });
+
+  let insightTop,insightBot;
+  if(state.mode==="local"){
+    insightTop="Chế độ Từng câu chỉ giữ liên kết nội câu (chỉ số đường chéo khối câu).";
+    insightBot="Chuyển sang Cả hồ sơ để quan sát đủ Principle of Explosion toàn batch.";
+  }else if(sTF.mean>=.15){
+    insightTop=`Cảnh báo sụp đổ logic: khối cấm ${tTag} → ${fTag} bật sáng (${sTF.high}/${sTF.count} ô > 0.5).`;
+    insightBot="Nhiều ứng viên bật dương hoặc đoán sai tự tin khiến đồ thị khuếch đại lỗi (Confirmation Bias).";
+  }else if(sTF.mean<.08){
+    insightTop=`Khối ${tTag} → ${fTag} tối sẫm gần 0 trong khi 3 khối còn lại tiến sát 1.`;
+    insightBot="Mệnh đề Sai kích hoạt mọi mệnh đề khác; mệnh đề Đúng chặn kéo theo Sai.";
+  }else{
+    insightTop=`Các ô ${tTag} → ${fTag} mở rải rác (TB = ${sTF.mean.toFixed(4)}, ${sTF.high}/${sTF.count} ô > 0.5).`;
+    insightBot="Chuyển Dự đoán / Nhãn chuẩn để kiểm tra nơi trọng số kéo theo bị rò rỉ.";
+  }
+  out+=`<rect x="${px}" y="366" width="${pw}" height="76" rx="6" fill="var(--elevated)" stroke="${sTF.mean>=.15&&state.mode!=='local'?'var(--signal-error)':'var(--border)'}"/>`;
+  out+=text(px+16,396,insightTop,12,sTF.mean>=.15&&state.mode!=='local'?"var(--signal-error)":COLOR.text,"start",'class="xray-txt" font-weight="550"');
+  out+=text(px+16,421,insightBot,11,COLOR.muted,"start",'class="xray-txt"');
+  out+=text(500,476,`Hàng i → cột j · ${isGoldMode?"Nhãn T*/F* theo Nhãn chuẩn":"Nhãn T̂/F̂ theo quan hệ thắng từng câu"} · Bấm ô bất kỳ để inspect`,12,COLOR.muted,"middle",'class="xray-txt"');
+  return out;
 }
 function renderScene(animate=true){
   if(!state.bundle)return;state.step=Math.min(STEPS.length-1,Math.floor(state.time/STEP_SECONDS));const info=STEPS[state.step];
@@ -184,7 +455,7 @@ function renderScene(animate=true){
   $("currentContext").innerHTML=`<span class="context-id">Đang xét ${esc(currentEvidence.id)}</span>${markedHTML(currentEvidence.marked)}`;
   $("localBtn").classList.toggle("active",state.mode==="local");$("globalBtn").classList.toggle("active",state.mode==="global");
   $("localBtn").setAttribute("aria-pressed",state.mode==="local");$("globalBtn").setAttribute("aria-pressed",state.mode==="global");
-  $("matrixBtn").style.color=state.matrix&&state.step===5?COLOR.accent:"";state.edges=[];
+  $("matrixBtn").style.color=(state.matrix||state.linkView==="matrix")&&state.step===5?COLOR.accent:"";state.edges=[];
   const scenes=[null,null,null,null,null,implicationScene,aggregationScene,null,null,null];
   $("app").dataset.scene=String(state.step);
   const htmlScene=state.step<5||state.step>=7;
@@ -198,7 +469,7 @@ function renderScene(animate=true){
 function bindNodes(){
   const activate=(el,action)=>{el.onclick=action;el.onkeydown=ev=>{if(ev.key==='Enter'||ev.key===' '){ev.preventDefault();ev.stopPropagation();action();}};};
   document.querySelector('.canvas-wrap').querySelectorAll('[data-dimension]').forEach(el=>activate(el,()=>{finishScene();state[el.dataset.dimensionKey||'dimension']=Number(el.dataset.dimension);renderScene(false);renderInspector();}));
-  document.querySelector('.canvas-wrap').querySelectorAll('[data-view-key]').forEach(el=>activate(el,()=>{finishScene();state[el.dataset.viewKey]=el.dataset.viewValue;renderScene(false);renderInspector();}));
+  document.querySelector('.canvas-wrap').querySelectorAll('[data-view-key]').forEach(el=>activate(el,()=>{finishScene();state[el.dataset.viewKey]=el.dataset.viewValue;if(el.dataset.viewKey==='linkView')state.matrix=(el.dataset.viewValue==='matrix');renderScene(false);renderInspector();}));
   document.querySelector(".canvas-wrap").querySelectorAll("[data-token]").forEach(el=>{el.onclick=()=>{state.tokenIndex=Number(el.dataset.token);renderInspector();};el.onkeydown=ev=>{if(ev.key==='Enter'){state.tokenIndex=Number(el.dataset.token);renderInspector();}};});
   document.querySelector(".canvas-wrap").querySelectorAll("[data-node]").forEach(el=>{
     const index=+el.dataset.node;
@@ -210,7 +481,7 @@ function bindNodes(){
     });
   });
   $("sceneContent").querySelectorAll("[data-target]").forEach(el=>{
-    const action=()=>{state.selected=+el.dataset.target;notify(`p${+el.dataset.source+1} → p${state.selected+1} · W = ${fmt(trace().weights[state.selected][+el.dataset.source])}`);renderInspector();renderScene(false);};
+    const action=()=>{state.selected=+el.dataset.target;const src=+el.dataset.source;notify(`p${state.selected+1} → p${src+1} · W = ${trace().weights[state.selected][src].toFixed(4)}`);renderInspector();renderScene(false);};
     el.onclick=action;el.onkeydown=e=>{if(e.key==="Enter"){action();}};
   });
 }
@@ -232,8 +503,8 @@ let settingsSchemas=[],selectedRelations=new Set();
 function renderSchemaOptions(){const filter=$("schemaSearch").value.toLowerCase();$("schemaOptions").innerHTML=settingsSchemas.filter(s=>s.relation.toLowerCase().includes(filter)).map(s=>`<label><input type="checkbox" value="${esc(s.relation)}" ${selectedRelations.has(s.relation)?"checked":""}>${esc(s.relation)}</label>`).join("");$("relationCount").textContent=`(${selectedRelations.size})`;$("schemaOptions").querySelectorAll("input").forEach(el=>el.onchange=()=>{if(el.checked){if(selectedRelations.size>=15){el.checked=false;notify("Tối đa 15 quan hệ.",true);return;}selectedRelations.add(el.value);}else selectedRelations.delete(el.value);$("relationCount").textContent=`(${selectedRelations.size})`;});}
 function openSettings(){settingsSchemas=clone(state.schemas);for(const s of state.config.schemas)if(!settingsSchemas.some(x=>x.relation===s.relation))settingsSchemas.push(s);selectedRelations=new Set(state.config.schemas.map(s=>s.relation));$("schemaSearch").value="";$("backendSelect").value=state.config.backend;$("checkpointPath").value=state.config.checkpoint;$("deviceSelect").value=state.config.device;$("checkpointFields").hidden=state.config.backend!=="checkpoint";renderSchemaOptions();$("settingsDialog").showModal();}
 $("settingsForm").onsubmit=ev=>{ev.preventDefault();if(selectedRelations.size<2){notify("Chọn ít nhất 2 quan hệ.",true);return;}const next=clone(state.config);next.backend=$("backendSelect").value;next.checkpoint=$("checkpointPath").value.trim();next.device=$("deviceSelect").value;next.schemas=settingsSchemas.filter(s=>selectedRelations.has(s.relation));$("settingsDialog").close();requestRun(next);};
-$("schemaSearch").oninput=renderSchemaOptions;$("backendSelect").onchange=()=>{$("checkpointFields").hidden=$("backendSelect").value!=="checkpoint";};
-$("schemaUpload").onchange=async ev=>{const file=ev.target.files[0];if(!file)return;if(file.size>1_000_000){notify("Schema quá lớn (tối đa 1 MB).",true);return;}try{const rows=JSON.parse(await file.text());if(!Array.isArray(rows)||rows.length<2||rows.length>100||rows.some(s=>!s||typeof s.relation!=="string"||typeof s.positive_template!=="string"||typeof s.negative_template!=="string"))throw Error("Schema cần danh sách relation, positive_template, negative_template.");settingsSchemas=rows;selectedRelations=new Set(rows.slice(0,15).map(s=>s.relation));renderSchemaOptions();}catch(error){notify(error.message,true);}ev.target.value="";};
+$("schemaSearch").oninput=renderSchemaOptions;$("backendSelect").onchange=()=>{const isCkpt=$("backendSelect").value==="checkpoint";$("checkpointFields").hidden=!isCkpt;if(isCkpt&&!$("checkpointPath").value.trim()&&state.detectedCheckpoints.length)$("checkpointPath").value=state.detectedCheckpoints[0];};
+$("schemaUpload").onchange=async ev=>{const file=ev.target.files[0];if(!file)return;if(file.size>1_000_000){notify("Schema quá lớn (tối đa 1 MB).",true);return;}try{const rows=JSON.parse(await file.text());if(!Array.isArray(rows)||rows.length<2||rows.length>200||rows.some(s=>!s||typeof s.relation!=="string"||typeof s.positive_template!=="string"||typeof s.negative_template!=="string"))throw Error("Schema cần danh sách relation, positive_template, negative_template.");settingsSchemas=rows;selectedRelations=new Set(rows.slice(0,15).map(s=>s.relation));renderSchemaOptions();}catch(error){notify(error.message,true);}ev.target.value="";};
 function details(){return pipelineDetails();}
 $("playBtn").onclick=play;$("resetBtn").onclick=()=>{setTime(0);state.playing=true;renderPlayer();};
 replayButton.onclick=()=>goStep(Math.max(0,state.step));
@@ -248,14 +519,14 @@ document.addEventListener('fullscreenchange',resize);
 $("speedBtn").onclick=()=>{state.speed=state.speed===1?1.5:state.speed===1.5?2:state.speed===2?.5:1;renderPlayer();};
 $("stepNav").onclick=ev=>{const b=ev.target.closest("[data-step]");if(b)goStep(Number(b.dataset.step));};
 $("localBtn").onclick=()=>setMode("local");$("globalBtn").onclick=()=>setMode("global");
-$("matrixBtn").onclick=()=>{state.matrix=!state.matrix;setTime(6*STEP_SECONDS-.001);renderScene();};
+$("matrixBtn").onclick=()=>{state.matrix=!state.matrix;state.linkView=state.matrix?"matrix":"network";setTime(6*STEP_SECONDS-.001);renderScene();};
 $("settingsBtn").onclick=openSettings;$("detailsBtn").onclick=details;$("addBtn").onclick=()=>openEdit();
-$("caseSelect").onchange=ev=>{const c=state.cases[+ev.target.value],next=clone(state.config);next.case_name=c.name;next.cards=c.evidence.map((marked,i)=>({id:`E${i+1}`,marked,active:true}));next.schemas=c.relations.map(r=>state.schemas.find(s=>s.relation===r));state.positions={};setTime(0);requestRun(next);};
+$("caseSelect").onchange=ev=>{const idx=+ev.target.value;if(Number.isNaN(idx)||!state.cases[idx])return;const c=state.cases[idx],next=clone(state.config);next.case_name=c.name;next.use_type_constraints=true;next.cards=c.evidence.map((marked,i)=>({id:`E${i+1}`,marked,active:true,gold:(c.golds||[])[i]||null}));next.schemas=c.relations.map(r=>state.schemas.find(s=>s.relation===r));state.positions={};setTime(0);requestRun(next);};
 $("exportBtn").onclick=()=>{const blob=new Blob([JSON.stringify({...state.bundle,config:state.config},null,2)],{type:"application/json"}),url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download="gnsr-trace.json";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
 document.querySelectorAll(".close-dialog").forEach(b=>b.onclick=()=>b.closest("dialog").close());
 document.querySelectorAll("dialog").forEach(d=>d.addEventListener("click",ev=>{if(ev.target===d){const r=d.getBoundingClientRect();if(ev.clientX<r.left||ev.clientX>r.right||ev.clientY<r.top||ev.clientY>r.bottom)d.close();}}));
 document.querySelector(".brand").onclick=ev=>{ev.preventDefault();setTime(0);};
-window.addEventListener("keydown",ev=>{if(["INPUT","TEXTAREA","SELECT"].includes(document.activeElement?.tagName)||document.querySelector("dialog[open]"))return;if(ev.key===" "&&document.activeElement?.closest("button,[role=button],a"))return;if(ev.key===" "){ev.preventDefault();play();}if(ev.key==="ArrowRight"){ev.preventDefault();goStep(Math.min(STEPS.length-1,state.step+1));}if(ev.key==="ArrowLeft"){ev.preventDefault();goStep(Math.max(0,state.step-1));}});
+window.addEventListener("keydown",ev=>{if(state.view!=="pipeline")return;if(["INPUT","TEXTAREA","SELECT"].includes(document.activeElement?.tagName)||document.querySelector("dialog[open]"))return;if(ev.key===" "&&document.activeElement?.closest("button,[role=button],a"))return;if(ev.key===" "){ev.preventDefault();play();}if(ev.key==="ArrowRight"){ev.preventDefault();goStep(Math.min(STEPS.length-1,state.step+1));}if(ev.key==="ArrowLeft"){ev.preventDefault();goStep(Math.max(0,state.step-1));}});
 let last=performance.now(),lastPaint=0;
 function tick(now){
   const dt=Math.min(2,(now-last)/1000);last=now;
@@ -268,5 +539,6 @@ function tick(now){
   requestAnimationFrame(tick);
 }
 requestAnimationFrame(tick);
+initIO();setView("io");
 tell("streamlit:componentReady",{apiVersion:1});resize();
 document.fonts.ready.then(()=>{if(state.bundle)renderScene(false);});

@@ -40,16 +40,20 @@ python3 -m venv .venv
 
 ## Hai backend được phân biệt rõ
 
+- **Checkpoint G-NSR / NSR**: chạy toàn bộ mạng thật bằng Torch. Hỗ trợ cả hai định dạng checkpoint:
+  - **NSR (`nsr/main.py`, ví dụ `../nsr_server/seed_0.pt`)**: khóa `model` + `args` + `source_split` + `dev_metrics`, tầng gate bottleneck (`4.72M` tham số), tự dùng tokenizer/config offline trong `data/tokenizers/<encoder_tag>/` (đã đóng gói sẵn cho `google-bert/bert-base-cased`).
+  - **CS221_GNSR (`best.pt`)**: khóa `model_state_dict` + `args`, tầng gate FeedForward (`302M` tham số), đọc từ `tokenizer/` nằm cạnh `best.pt`.
 - **Học trực quan**: chạy được ngay với NumPy, encoder từ khóa và phép chiếu minh họa cố định. Điểm không phải kết quả paper. Không có trọng số huấn luyện giả hoặc fallback tự động.
-- **Checkpoint G-NSR**: chạy toàn bộ mạng gốc bằng Torch. Cần checkpoint được huấn luyện và lưu theo định dạng `CS221_GNSR/training.py`. Không tải BERT khi chạy; tokenizer/config lấy từ thư mục checkpoint.
 
-Chưa kèm checkpoint được huấn luyện. Để dùng backend thật:
+Khi có sẵn `../nsr_server/seed_0.pt` (hoặc đặt `GNSR_CHECKPOINT`, hoặc đặt file `.pt` trong `./checkpoints/`) cùng `torch` + `transformers`, app sẽ **tự động nhận diện và khởi chạy ở chế độ Checkpoint** ngay khi mở. Có thể ép về chế độ học bằng biến môi trường `GNSR_DEFAULT_BACKEND=teaching`, hoặc đổi trực tiếp trong **Thiết lập**.
+
+Nếu chưa cài dependencies cho model:
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -r requirements-model.txt
 ```
 
-Chuẩn bị thư mục:
+Nếu dùng checkpoint mới có thư mục tokenizer riêng cạnh checkpoint:
 
 ```text
 seed_0/
@@ -62,22 +66,37 @@ seed_0/
     ... các file được tokenizer.save_pretrained tạo ra
 ```
 
-Mở **Thiết lập** (biểu tượng thanh trượt ở góc trên), chọn **Checkpoint G-NSR**, nhập đường dẫn `best.pt`, chọn CPU/CUDA rồi bấm **Áp dụng & chạy**. Có thể đặt đường dẫn mặc định qua biến môi trường `GNSR_CHECKPOINT`. Chỉ nạp checkpoint đầy đủ `ablation=none`.
+Mở **Thiết lập** (biểu tượng thanh trượt ở góc trên), chọn **Checkpoint G-NSR**, chọn hoặc nhập đường dẫn `.pt` (`seed_0.pt` hoặc `best.pt`), chọn CPU/CUDA rồi bấm **Áp dụng & chạy**. Chỉ nạp checkpoint đầy đủ `ablation=none`.
 
-`best.pt` cần chứa `args`, `model_state_dict`, và nên có `train_labels`, `epoch`, `dev_f1`. Loader dùng `weights_only=True`, nạp state dict strict, không thực thi pickle tùy ý. Metadata thiếu `train_labels` sẽ không được xác nhận zero-shot. Kiến trúc không tương thích sẽ báo lỗi.
+Checkpoint được nạp với `weights_only=True`, `strict=True`, không thực thi pickle tùy ý. Bộ kiểm tra Zero-shot đối chiếu danh sách nhãn ứng viên với `train_labels` (hoặc `source_split["train_relations"]`); huy hiệu trên thanh đầu hiển thị **Checkpoint · Zero-shot** nếu toàn bộ nhãn ứng viên chưa xuất hiện khi train, hoặc **Checkpoint · Đã học** nếu có nhãn trùng tập train. Kiến trúc không tương thích sẽ báo lỗi rõ ràng.
 
-Code huấn luyện bên cạnh có thể tạo checkpoint:
+Repo `../nsr` hoặc `../CS221_GNSR` bên cạnh có thể huấn luyện tạo thêm checkpoint. Với `../nsr_server/seed_0.pt` (train trên 75 quan hệ FewRel, `dev F1 = 98.98%` trên 5 quan hệ `dev` unseen), 3 hồ sơ đầu tiên trong app đều được xác minh Zero-shot 100%:
+1. **Zero-Shot · Quan hệ chưa học (FewRel)**: `mountain range`, `operator`, `heritage designation` (FewRel dev5 unseen).
+2. **Zero-Shot · Tin tức & Doanh nghiệp (NYT)**: `author`, `stock exchange`, `director of photography`, `employer` (cross-domain).
+3. **Zero-Shot · Y sinh học (PubMed)**: `causative_agent_of`, `ingredient_of`, `is_normal_tissue_origin_of_disease` (cross-domain).
 
-```powershell
-cd ..\CS221_GNSR
-python main.py --dataset fewrel --num_unseen_labels unseen_15 --num_seeds 1
-```
+## Hai chế độ giao diện kết hợp
 
-Dùng môi trường riêng đã cài dependencies của repo huấn luyện. Đây là tác vụ huấn luyện riêng, không được tự chạy bởi demo. Với split FewRel `unseen_15/seed_0`, hai nhãn địa lý của hồ sơ mẫu nằm trong test; hãy kiểm tra metadata checkpoint thực tế trước khi gọi thí nghiệm là zero-shot.
+Thanh đầu cho phép chuyển tức thì giữa hai góc nhìn dùng chung cùng một phiên checkpoint:
+
+- **Thử nghiệm I/O** *(mặc định khi mở)*: bảng điều khiển live demo 2 cột gọn nhẹ:
+  - Nhập câu tiếng Anh thuần trực tiếp; chọn bút **`HEAD`** (xanh) hoặc **`TAIL`** (tím) rồi bấm hoặc kéo qua các từ ngay trên sân khấu câu để đánh dấu thực thể kèm cung nối SVG động giữa `HEAD → TAIL`. Quản lý nhanh nhiều câu qua thanh pill `E1, E2, …` hoặc **`Chỉ giữ câu này`**.
+  - Bấm **`+ Thêm quan hệ`** để tìm trong 107 schema (FewRel / NYT / PubMed, lọc **Chỉ chưa học** cho Zero-shot) hoặc gõ tên quan hệ mới để tạo nhanh quan hệ Zero-shot trong 1 cú bấm. Thử nghiệm trực tiếp **Schema Alchemy**: bật/tắt **`Ràng buộc kiểu (...)`** (chạy lại checkpoint với template đã bỏ cụm `(...)`) và **`Đối ngẫu (±)`** (so sánh `s⁺ − s⁻` với chỉ nhánh `s⁺` kèm trạng thái *Đồng thuận ±* / *Xung đột ±*).
+  - Chuyển linh hoạt giữa **`Thẻ`** (bộ ba dự đoán + bảng điểm xếp hạng + hộp **Chẩn đoán lỗi** khi có nhãn chuẩn hoặc cảnh báo điểm âm/xung đột), **`Đồ thị`** (Mini Knowledge Graph tự gộp thực thể trùng tên, tô đỏ cạnh sai kèm đường nét đứt `★ Chuẩn`), và **`Hồ sơ Lỗi`** (số liệu suy thoái F1 theo `m` từ log thực nghiệm, cặp nhầm lẫn phổ biến kèm nút **Thử ngay ▶**, và 5 hạn chế kiến trúc).
+- **10 bước suy luận**: sân khấu animation 60 giây trực quan hóa từng bước từ chọn thực thể → BERT → Sign → đồ thị liên kết → tổng bằng chứng → gate → classifier → kết quả. Ở **Bước 06 (Liên kết)**, **`Ma trận X-Ray`** hỗ trợ hai góc nhìn **`Dự đoán (T̂/F̂)`** và **`Nhãn chuẩn (T*/F*)`** để làm nổi bật các ô vi phạm `T → F` màu đỏ hồng khi mô hình sụp đổ logic (*Confirmation Bias*). Thanh chi tiết bên phải đồng thời hiển thị giải thích hạn chế theo từng bước nếu câu đang xét bị đoán sai.
+
+## Phân tích lỗi & 5 hạn chế kiến trúc từ Log thực nghiệm
+
+Ngoài 3 hồ sơ Zero-shot thành công, menu chọn hồ sơ tích hợp thêm nhóm **Phân tích lỗi thực tế (từ Log)** trích thẳng từ log đánh giá `seed_0.pt` (`nsr_server/logs_crossdomain` và `nsr_server/logs_improve03`):
+1. **Lỗi Log · Y sinh: Đồng kiểu & Hố đen (PubMed)** (`m=10`, F1 `48.83%`).
+2. **Lỗi Log · Tin tức: Nhiễu ngữ cảnh & Ép chọn (NYT)** (`m=10`, F1 `85.02%`).
+3. **Lỗi Log · Phủ định, Chữ thường & Ngoài tập nhãn (FewRel + OOD)**.
+
+Người dùng có thể gán hoặc đổi **`Nhãn chuẩn`** (kể cả `∅ Không có quan hệ (OOD)`) trực tiếp dưới khung đánh dấu thực thể để kiểm chứng 5 hạn chế cốt lõi: (1) nút cổ chai 6 vị trí biên của `EntityRep`, (2) đồ thị hạng 2 thiếu loại trừ nội câu & Confirmation Bias trên `X-Ray T*/F*`, (3) gate bottleneck bão hòa `λ ≈ 1.0`, (4) BCE từng mệnh đề tạo nhãn "hố đen", và (5) `argmax` thế giới đóng không có ngưỡng từ chối No-Relation.
 
 ## Kịch bản trình bày 3 phút
 
-1. Trang mở sẵn hồ sơ **Dòng sông bí ẩn** và tính kết quả minh họa. Huy hiệu trên cùng luôn ghi nguồn tính toán.
+1. Khi có `../nsr_server/seed_0.pt`, trang mở sẵn hồ sơ **Zero-Shot · Quan hệ chưa học (FewRel)** và suy luận thật bằng checkpoint. Huy hiệu trên cùng luôn ghi rõ **Checkpoint · Zero-shot**, **Checkpoint · Đã học** hoặc **Mô phỏng**.
 2. Bấm Play để phát 10 công đoạn: thực thể → schema ± → BERT/token → EntityRep/Relation → Sign/vector mệnh đề → liên kết → tổng bằng chứng → gate → classifier → hiệu điểm/argmax.
 3. Bấm tên cảnh để phát riêng bước đó rồi tự dừng ở hình hoàn chỉnh. **Xem lại bước** chạy lại cảnh hiện tại; Play chạy tiếp cả pipeline. Kéo timeline để dừng tại bất kỳ phép biến đổi nào. Dùng +/− để đổi nhánh.
 4. Ở **Đặc trưng**, bấm H / T / Schema để theo dõi các đầu vào. **Liên kết** có hai góc nhìn: **Một liên kết** cho thấy hai phép chiếu, tích vô hướng và sigmoid; **Cả mạng** cho phép kéo và chọn nút. Chọn nguồn ở bảng bên cạnh để xem cặp khác. Biểu tượng bốn ô mở ma trận.

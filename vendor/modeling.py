@@ -85,7 +85,7 @@ class Sign(nn.Module):
         return output
 
 class RelationClassifier(nn.Module):
-    def __init__(self, args, encoder_config=None):
+    def __init__(self, args, encoder_config=None, gate_type="feedforward"):
         super().__init__()
         self.args = args
         if encoder_config is None:
@@ -103,13 +103,24 @@ class RelationClassifier(nn.Module):
         self.proj1 = nn.Linear(4 * args.hidden_size, 4 * args.hidden_size)
         self.proj2 = nn.Linear(4 * args.hidden_size, 4 * args.hidden_size)
 
-        self.gate = nn.Sequential(
-            FeedForward(2 * 4 * args.hidden_size, args.dropout),
-            nn.GELU(),
-            nn.Dropout(args.dropout),
-            nn.Linear(2 * 4 * args.hidden_size, 1),
-            nn.Sigmoid(),
-        )
+        if gate_type == "feedforward":
+            self.gate = nn.Sequential(
+                FeedForward(2 * 4 * args.hidden_size, args.dropout),
+                nn.GELU(),
+                nn.Dropout(args.dropout),
+                nn.Linear(2 * 4 * args.hidden_size, 1),
+                nn.Sigmoid(),
+            )
+        elif gate_type == "bottleneck":
+            self.gate = nn.Sequential(
+                nn.Linear(2 * 4 * args.hidden_size, args.hidden_size),
+                nn.GELU(),
+                nn.Dropout(args.dropout),
+                nn.Linear(args.hidden_size, 1),
+                nn.Sigmoid(),
+            )
+        else:
+            raise ValueError(f"Unsupported gate_type: {gate_type}")
 
         self.classifier = nn.Linear(4 * args.hidden_size, 1)
 

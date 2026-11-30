@@ -1,0 +1,192 @@
+{
+  "checkpoint_source": "seed_0.pt (google-bert/bert-base-cased · FewRel train=75, dev=5 · dev F1=98.98%)",
+  "benchmarks": [
+    {
+      "domain": "FewRel",
+      "subtitle": "Trong miền (Unseen relations)",
+      "bars": [
+        {"label": "dev m=5", "f1": 98.98},
+        {"label": "m=5", "f1": 97.50},
+        {"label": "m=10", "f1": 91.22},
+        {"label": "m=15", "f1": 86.57}
+      ],
+      "note": "Từ m=5 lên m=15, số cặp sai tăng gấp 3.5× (4 → 14 đối thủ); F1 seed_0 trên FewRel m=15 đạt 86.57% (1,453 / 10,500 câu sai)."
+    },
+    {
+      "domain": "NYT (Cross-domain)",
+      "subtitle": "Train FewRel → Test Tin tức",
+      "bars": [
+        {"label": "m=2", "f1": 99.50},
+        {"label": "m=5", "f1": 93.30},
+        {"label": "m=10", "f1": 85.02},
+        {"label": "m=15", "f1": 79.32},
+        {"label": "m=25", "f1": 81.87}
+      ],
+      "note": "Trên NYT m=10 (seed_0), có 156 / 1,000 câu sai: mạnh với cụm cặp đặc thù (stock exchange), yếu khi ngữ cảnh dài kéo author → producer."
+    },
+    {
+      "domain": "PubMed (Cross-domain)",
+      "subtitle": "Train FewRel → Test Y sinh học",
+      "bars": [
+        {"label": "m=2", "f1": 51.09},
+        {"label": "m=5", "f1": 73.41},
+        {"label": "m=8", "f1": 52.17},
+        {"label": "m=10", "f1": 48.83}
+      ],
+      "note": "Suy thoái mạnh nhất ở y sinh: m=10 sai 499 / 1,000 câu (48.83% F1) do lệch miền từ vựng Wikipedia vs PubMed và nhiều cặp đồng kiểu."
+    },
+    {
+      "domain": "Wiki-ZSL",
+      "subtitle": "Trong miền (5 seeds, logs_improve03)",
+      "bars": [
+        {"label": "m=5", "f1": 94.91},
+        {"label": "m=10", "f1": 89.27},
+        {"label": "m=15", "f1": 83.36}
+      ],
+      "note": "85.6% số ca sai lặp lại nhất quán qua cả 3 epochs — đây là lỗi cấu trúc kiến trúc chứ không phải nhiễu ngẫu nhiên."
+    }
+  ],
+  "confused_pairs": [
+    {
+      "domain": "PubMed",
+      "gold": "biological_process_involves_gene_product",
+      "pred": "gene_plays_role_in_process",
+      "count": 87,
+      "total": 100,
+      "mechanism": "Ngược vai trò thực thể & đồng thuận ± giả ở cả hai chiều (Bước 04 & 06)",
+      "sample": {
+        "marked": "understanding how ubiquitin e2 and e3 ligases contribute to controlling [H]mhc[/H] ii [T]antigen presentation[/T] will shed light on the critical regulatory controls of this important pathway of immunity .",
+        "gold": "biological_process_involves_gene_product",
+        "relations": ["biological_process_involves_gene_product", "gene_plays_role_in_process", "is_primary_anatomic_site_of_disease", "causative_agent_of"]
+      }
+    },
+    {
+      "domain": "PubMed",
+      "gold": "occurs_in",
+      "pred": "causative_agent_of",
+      "count": 70,
+      "total": 100,
+      "mechanism": "Nhãn 'hố đen' có nền logit BCE dương hút hàng loạt câu y sinh đồng kiểu (Bước 09)",
+      "sample": {
+        "marked": "disseminated [H]neonatal[/H] adenovirus infection has a high mortality and should be considered in the differential diagnosis of [T]neonatal sepsis[/T] , especially when pneumonia , hepatitis and neurologic symptoms develop together with thrombocytopenia or disseminated intravascular coagulopathy .",
+        "gold": "occurs_in",
+        "relations": ["occurs_in", "causative_agent_of", "is_primary_anatomic_site_of_disease", "classified_as"]
+      }
+    },
+    {
+      "domain": "PubMed",
+      "gold": "classified_as",
+      "pred": "causative_agent_of",
+      "count": 66,
+      "total": 100,
+      "mechanism": "Nhãn hố đen lấn át quan hệ phân loại bệnh–bệnh trên văn bản y sinh (Bước 04 & 09)",
+      "sample": {
+        "marked": "the types of initial [H]mood disorders[/H] of the bipolar ii inpatients were divided into four groups , i.e. , [T]major depressive episode[/T] ( mde ) , hypomanic episode ( hme ) , and dysthymic and cyclothymic disorders .",
+        "gold": "classified_as",
+        "relations": ["classified_as", "causative_agent_of", "is_primary_anatomic_site_of_disease", "occurs_in"]
+      }
+    },
+    {
+      "domain": "PubMed",
+      "gold": "is_primary_anatomic_site_of_disease",
+      "pred": "is_normal_tissue_origin_of_disease",
+      "count": 64,
+      "total": 100,
+      "mechanism": "Cùng kiểu thực thể (disease → tissue), EntityRep 6 biên khó tách ranh giới (Gap = 0.22)",
+      "sample": {
+        "marked": "[H]pituitary carcinomas[/H] were significantly more likely to be mmp-9 positive compared with normal [T]anterior pituitary gland[/T] ( p = 0.05 ) , but there was no difference from invasive adenomas .",
+        "gold": "is_primary_anatomic_site_of_disease",
+        "relations": ["is_primary_anatomic_site_of_disease", "is_normal_tissue_origin_of_disease", "occurs_in", "causative_agent_of"]
+      }
+    },
+    {
+      "domain": "NYT",
+      "gold": "employer",
+      "pred": "author",
+      "count": 19,
+      "total": 100,
+      "mechanism": "Bác bỏ toàn bộ ứng viên (điểm âm sâu) nhưng argmax vẫn ép chọn nhãn ít âm nhất (Bước 10)",
+      "sample": {
+        "marked": "[H]Brzezinski[/H] , who is a professor of American foreign policy at the Paul H. Nitze School of Advanced International Studies at [T]Johns Hopkins University[/T] , outlines a number of steps he believes the United States should take to maintain its current world leadership .",
+        "gold": "employer",
+        "relations": ["employer", "author", "producer", "director of photography"]
+      }
+    },
+    {
+      "domain": "NYT",
+      "gold": "author",
+      "pred": "producer",
+      "count": 14,
+      "total": 100,
+      "mechanism": "Từ khóa sân khấu/truyền hình ('director', 'production') kéo Cross-Attention khỏi 'written by' (Bước 03)",
+      "sample": {
+        "marked": "* 'TRANSLATIONS ' The estimable Irish director Garry Hynes ( a Tony winner for [T]Martin McDonagh[/T] 's `` [H]Beauty Queen of Leenane[/H] '' ) has assembled an ensemble of an extraordinarily high caliber and consistency for the third major New York production of Brian Friel 's 1980 play .",
+        "gold": "author",
+        "relations": ["author", "producer", "director of photography", "employer"]
+      }
+    },
+    {
+      "domain": "FewRel",
+      "gold": "movement",
+      "pred": "participant of",
+      "count": 74,
+      "total": 700,
+      "mechanism": "Cấu trúc phủ định/rào đón ('Although not officially part of') khiến cả gold lẫn ứng viên bị bác bỏ (Bước 09–10)",
+      "sample": {
+        "marked": "Although not officially part of the [T]Ecole de Nancy[/T] , the two brothers get very close to its members , especially with [H]Victor Prouvé[/H] who they admire a lot and become great friends with .",
+        "gold": "movement",
+        "relations": ["movement", "participant of", "mountain range", "operator", "heritage designation"]
+      }
+    },
+    {
+      "domain": "FewRel",
+      "gold": "located in or next to body of water",
+      "pred": "mouth of the watercourse",
+      "count": 132,
+      "total": 700,
+      "mechanism": "Đồng kiểu thủy văn/địa lý (Gap = 0.13): nhầm nơi sông đổ vào vs đối tượng cạnh vùng nước (Bước 04)",
+      "sample": {
+        "marked": "A reduction in this volume has been reported in the valleys of [T]Choluteca[/T] , [H]Tegucigalpa[/H] and Comayagua due to extensive irrigation .",
+        "gold": "located in or next to body of water",
+        "relations": ["located in or next to body of water", "mouth of the watercourse", "mountain range", "operator"]
+      }
+    }
+  ],
+  "limitations": [
+    {
+      "step": 3,
+      "step_label": "Bước 04 · Đặc trưng biên",
+      "title": "Nút cổ chai 6 vị trí biên (EntityRep)",
+      "summary": "Chỉ rút 6 vector [H], [T], [HEAD], [/HEAD], [TAIL], [/TAIL] rồi ghép cộng tính mà không có phép đọc riêng vùng vị từ ở giữa hoặc tương tác nhân (r ⊙ e). Hậu quả: dễ nhầm cặp cùng kiểu thực thể hoặc ngược chiều.",
+      "evidence_stat": "PubMed: 87/100 ca ngược chiều gen–quá trình; 89/100 ca nhầm 2 chiều site/origin."
+    },
+    {
+      "step": 5,
+      "step_label": "Bước 06 · Ma trận X-Ray",
+      "title": "Đồ thị hạng 2 & Confirmation Bias",
+      "summary": "Nhãn kéo theo Y[i,j] = 1 − y_i(1−y_j) không mã hóa loại trừ lẫn nhau nội câu. Khi 2 ứng viên cùng bật dương (hoặc đoán sai tự tin), khối cấm T* → F* sáng lên tới 0.74 và đồ thị khuếch đại lỗi.",
+      "evidence_stat": "PubMed error batch trên seed_0: T* → F* trung bình = 0.7385 (245/324 ô vi phạm > 0.5)."
+    },
+    {
+      "step": 7,
+      "step_label": "Bước 08 · Gate bottleneck",
+      "title": "Bão hòa λ ≈ 1.0 không sửa được lỗi cục bộ",
+      "summary": "Trên seed_0.pt chế độ Cả hồ sơ, bottleneck gate (6144→768→1) thường bão hòa gần λ ≈ 1.000, nên nhánh toàn cục hầu như bị tắt khi một câu cụ thể đang đoán sai.",
+      "evidence_stat": "Độ lệch Global vs Local ở FewRel dev5 trên seed_0 chỉ ≈ 0.00048."
+    },
+    {
+      "step": 8,
+      "step_label": "Bước 09 · Chấm điểm BCE",
+      "title": "BCE từng mệnh đề & nhãn 'hố đen' (Causal Sink)",
+      "summary": "Huấn luyện bằng BCE độc lập từng mệnh đề không ép các ứng viên trong cùng câu cạnh tranh trực tiếp bằng Softmax/CE. Một số nhãn rộng có nền logit cao hút phần lớn mẫu lệch miền.",
+      "evidence_stat": "PubMed m=10: causative_agent_of hút 70/100 ca occurs_in và 66/100 ca classified_as."
+    },
+    {
+      "step": 9,
+      "step_label": "Bước 10 · Thế giới đóng",
+      "title": "Ép chọn argmax & không có ngưỡng No-Relation",
+      "summary": "argmax(s⁺ − s⁻) luôn phải chọn 1 nhãn dù mọi ứng viên đều bị mô hình bác bỏ sâu (margin < 0). Điều này gây lỗi nặng trên câu ngoài tập nhãn (OOD) hoặc câu có từ phủ định.",
+      "evidence_stat": "NYT E3 (Brzezinski) margin = −8.86; OOD Steve Jobs–Kyoto margin = −15.59."
+    }
+  ]
+}

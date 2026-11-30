@@ -1,8 +1,43 @@
 [
   {
+    "name": "Zero-Shot · Quan hệ chưa học (FewRel)",
+    "description": "3 quan hệ FewRel hoàn toàn chưa xuất hiện trong tập train của checkpoint seed_0 (FewRel dev5). Xác nhận Zero-shot 100%.",
+    "relations": ["mountain range", "operator", "heritage designation"],
+    "golds": ["mountain range", "operator", "heritage designation"],
+    "evidence": [
+      "[H]Mount Korbu[/H] is the tallest peak of the [T]Titiwangsa Mountains[/T].",
+      "The [H]East Coast Main Line[/H] rail service is run by [T]London North Eastern Railway[/T].",
+      "[H]Stonehenge[/H] was inscribed as a [T]UNESCO World Heritage Site[/T] in 1986."
+    ]
+  },
+  {
+    "name": "Zero-Shot · Tin tức & Doanh nghiệp (NYT)",
+    "description": "Suy luận Zero-shot chéo miền trên 4 quan hệ tin tức NYT chưa từng thấy khi huấn luyện trên FewRel.",
+    "relations": ["author", "stock exchange", "director of photography", "employer"],
+    "golds": ["author", "stock exchange", "director of photography", "employer"],
+    "evidence": [
+      "The play [H]Much Ado About Nothing[/H] was written by [T]William Shakespeare[/T].",
+      "Shares of [H]Limited Inc[/H] are traded on the [T]NYSE[/T].",
+      "The cinematographer for the film [H]The Piano[/H] was [T]Stuart Dryburgh[/T].",
+      "Before retiring, [H]John Weinberg[/H] worked for [T]Goldman Sachs[/T]."
+    ]
+  },
+  {
+    "name": "Zero-Shot · Y sinh học (PubMed)",
+    "description": "Suy luận Zero-shot chéo miền trên 3 quan hệ y sinh học PubMed hoàn toàn mới so với tập train FewRel.",
+    "relations": ["causative_agent_of", "ingredient_of", "is_normal_tissue_origin_of_disease"],
+    "golds": ["causative_agent_of", "ingredient_of", "is_normal_tissue_origin_of_disease"],
+    "evidence": [
+      "Avian [H]botulism[/H] outbreaks spread through water contaminated with [T]Clostridium botulinum[/T].",
+      "[H]Cellulose gel[/H] membranes have been prepared using [T]cellulose[/T] solutions.",
+      "[H]Non-Hodgkin lymphoma[/H] is a group of malignancies originating in the [T]lymphatic organs[/T]."
+    ]
+  },
+  {
     "name": "Dòng sông bí ẩn",
     "description": "Địa danh hư cấu. Phân biệt nơi dòng sông đổ vào với địa điểm nằm cạnh vùng nước.",
     "relations": ["mouth of the watercourse", "located in or next to body of water"],
+    "golds": ["mouth of the watercourse", "located in or next to body of water", "mouth of the watercourse"],
     "evidence": [
       "The [H]Luma River[/H] flows into the [T]Azure Sea[/T].",
       "[H]Bellport[/H] is a coastal town beside the [T]Azure Sea[/T].",
@@ -13,6 +48,7 @@
     "name": "Một câu, nhiều dấu hiệu",
     "description": "Địa danh hư cấu. Thử xem thêm câu rõ nghĩa và câu gây nhiễu ảnh hưởng thế nào.",
     "relations": ["mouth of the watercourse", "located in or next to body of water"],
+    "golds": ["mouth of the watercourse", "mouth of the watercourse", "located in or next to body of water", "located in or next to body of water"],
     "evidence": [
       "At the edge of Bellport, the [H]Nera River[/H] reaches [T]Azure Bay[/T].",
       "The [H]Sola River[/H] empties into [T]Azure Bay[/T] through a wide delta.",
@@ -24,10 +60,58 @@
     "name": "Ai đứng sau trò chơi?",
     "description": "Ví dụ hư cấu về developer, publisher và manufacturer. Chế độ học chỉ có encoder từ khóa đơn giản; hãy dùng checkpoint để thử phân loại thực tế.",
     "relations": ["developer", "publisher", "manufacturer"],
+    "golds": ["developer", "publisher", "manufacturer"],
     "evidence": [
       "[H]Moonlit Quest[/H] was developed by [T]Luma Studio[/T].",
       "[H]Moonlit Quest[/H] was published worldwide by [T]Northstar Games[/T].",
       "The [H]Nova Console[/H] is manufactured by [T]Orbit Electronics[/T]."
+    ]
+  },
+  {
+    "name": "Lỗi Log · Y sinh: Đồng kiểu & Hố đen (PubMed)",
+    "category": "error",
+    "description": "3 ca lỗi thật trích từ log cross-domain PubMed m=10 của seed_0.pt (F1 = 48.83%): ngược chiều quá trình–gen, đồng kiểu (bệnh–mô) gap=0.22, và nhãn hố đen causative_agent_of.",
+    "relations": [
+      "biological_process_involves_gene_product",
+      "gene_plays_role_in_process",
+      "is_primary_anatomic_site_of_disease",
+      "is_normal_tissue_origin_of_disease",
+      "occurs_in",
+      "causative_agent_of"
+    ],
+    "golds": [
+      "biological_process_involves_gene_product",
+      "is_primary_anatomic_site_of_disease",
+      "occurs_in"
+    ],
+    "evidence": [
+      "understanding how ubiquitin e2 and e3 ligases contribute to controlling [H]mhc[/H] ii [T]antigen presentation[/T] will shed light on the critical regulatory controls of this important pathway of immunity .",
+      "[H]pituitary carcinomas[/H] were significantly more likely to be mmp-9 positive compared with normal [T]anterior pituitary gland[/T] ( p = 0.05 ) , but there was no difference from invasive adenomas .",
+      "disseminated [H]neonatal[/H] adenovirus infection has a high mortality and should be considered in the differential diagnosis of [T]neonatal sepsis[/T] , especially when pneumonia , hepatitis and neurologic symptoms develop together with thrombocytopenia or disseminated intravascular coagulopathy ."
+    ]
+  },
+  {
+    "name": "Lỗi Log · Tin tức: Nhiễu ngữ cảnh & Ép chọn (NYT)",
+    "category": "error",
+    "description": "3 ca lỗi thật từ log cross-domain NYT m=10 của seed_0.pt (F1 = 85.02%): từ khóa truyền hình/sân khấu kéo author sang producer, và ca bác bỏ toàn bộ ứng viên nhưng argmax ép chọn ngược kiểu thực thể.",
+    "relations": ["author", "producer", "director of photography", "employer"],
+    "golds": ["author", "author", "employer"],
+    "evidence": [
+      "It is regrettable that [T]Nigel Nicolson[/T] , an Englishman and the son of Vita Sackville-West , has joined our chaperones in Washington in presuming to decide just how explicit a lesbian scene America is ready to see on television , as he has done with the `` Masterpiece Theater '' presentation of `` [H]Portrait of a Marriage[/H] `` .",
+      "* 'TRANSLATIONS ' The estimable Irish director Garry Hynes ( a Tony winner for [T]Martin McDonagh[/T] 's `` [H]Beauty Queen of Leenane[/H] '' ) has assembled an ensemble of an extraordinarily high caliber and consistency for the third major New York production of Brian Friel 's 1980 play .",
+      "[H]Brzezinski[/H] , who is a professor of American foreign policy at the Paul H. Nitze School of Advanced International Studies at [T]Johns Hopkins University[/T] , outlines a number of steps he believes the United States should take to maintain its current world leadership ."
+    ]
+  },
+  {
+    "name": "Lỗi Log · Phủ định, Chữ thường & Ngoài tập nhãn (FewRel + OOD)",
+    "category": "error",
+    "description": "2 ca sai thật trong 1.02% lỗi của seed_0.pt trên FewRel dev5 (cấu trúc phủ định 'not officially part of' & tính từ viết thường 'epicurean' trên bert-base-cased) kèm 1 ca ngoài tập nhãn (No-Relation).",
+    "relations": ["mountain range", "operator", "movement", "participant of", "heritage designation"],
+    "golds": ["movement", "movement", "__none__"],
+    "evidence": [
+      "Although not officially part of the [T]Ecole de Nancy[/T] , the two brothers get very close to its members , especially with [H]Victor Prouvé[/H] who they admire a lot and become great friends with .",
+      "The main difference is that Athenion is a peripatetic , while [H]Aristion[/H] is an [T]epicurean[/T] .",
+      "[H]Steve Jobs[/H] visited [T]Kyoto[/T] during a summer vacation in 1985 ."
     ]
   }
 ]

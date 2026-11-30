@@ -21,15 +21,16 @@ function counterpart(positive=true){const mid=trace().propositions.length/2;retu
 function addFlow(x0,y0,x1,y1,color=COLOR.accent,w=.8){state.edges.push({x0,y0,x1,y1,color,w});return arrow(x0,y0,x1,y1,color);}
 
 function implicationScene(){
-  if(state.matrix)return matrixScene();
-  if(state.linkView!=='pair')return sceneTabs([{value:'pair',label:'Một liên kết'},{value:'network',label:'Cả mạng'}],'linkView',40,5)+graphScene();
+  const linkTabs=[{value:'pair',label:'Một liên kết'},{value:'network',label:'Cả mạng'},{value:'matrix',label:'Ma trận X-Ray'}];
+  if(state.matrix||state.linkView==='matrix'){state.matrix=true;state.linkView='matrix';return matrixScene();}
+  if(state.linkView!=='pair')return sceneTabs(linkTabs,'linkView',20,5,128,8)+graphScene();
   const t=trace(),source=incomingSources()[state.sourceRank||0],target=state.selected;
-  if(!source)return text(500,245,'Không có liên kết đang mở',25,COLOR.muted,'middle')+text(500,287,'Vector bằng chứng chung = 0',19,COLOR.muted,'middle');
+  if(!source)return sceneTabs(linkTabs,'linkView',20,61,128,8)+text(500,245,'Không có liên kết đang mở',25,COLOR.muted,'middle')+text(500,287,'Vector bằng chứng chung = 0',19,COLOR.muted,'middle');
   const w=source.w;
   const raw=t.encoding?.implication_logits?.[target]?.[source.i]??(w>0&&w<1?Math.log(w/(1-w)):0);
   const q=t.encoding?.query_sample?.[target]||(t.backend==='teaching'?featureVector('query',target):null),k=t.encoding?.key_sample?.[source.i]||(t.backend==='teaching'?featureVector('key',source.i):null),dimension=state.linkDimension||0,worked=q&&k,product=worked?q[dimension]*k[dimension]:0;
   let out=Motion.phases(['So một cặp mệnh đề','Chiếu → tích vô hướng','Sigmoid → độ liên kết']);
-  out+=sceneTabs([{value:'pair',label:'Một liên kết'},{value:'network',label:'Cả mạng'}],'linkView');
+  out+=sceneTabs(linkTabs,'linkView',20,61,128,8);
   for(const [index,y,label,feature] of [[source.i,147,'Nguồn j','key'],[target,308,'Đích i','query']]){
     out+=box(40,y,305,119,'')+text(57,y+29,`${label} · p${index+1}`,18,index===target?COLOR.accent:COLOR.local)+svgLines(hypothesis(index),57,y+58,31,2,16);
     out+=Motion.draw(`M345 ${y+58}H415`,.14,.35,COLOR.local);
@@ -81,13 +82,42 @@ function renderPipelineInspector(){
   if(s===5||s===6){const src=incomingSources().slice(0,3);body=`<div class="incoming-list">${src.map((v,rank)=>`<button data-incoming="${v.i}" data-rank="${rank}" class="${s===5&&rank===state.sourceRank?'chosen':''}" title="${esc(hypothesis(v.i))}"><span>p${v.i+1} → p${state.selected+1}<br>${t.propositions[v.i].evidence_id} · ${t.propositions[v.i].positive?'+':'−'} ${esc(nice(t.propositions[v.i].relation))}</span><small>${fmt(v.w)}</small></button>`).join('')}</div>`;caption=s===5?'Bấm nguồn để xem một liên kết cụ thể.':`Đang theo dõi ô ${1+(state.dimension||0)}. Bấm ô khác ngay trên vector.`;}
   if(s===7){const g=t.gates[state.selected];body=`<div class="mix-track"><span style="width:${g*100}%"></span></div><div class="mix-labels"><span>Riêng × ${fmt(g)}</span><span>Chung × ${fmt(1-g)}</span></div>`;caption='Hệ số trộn, không phải xác suất.';}
   if(s===8||s===9){body=`<div class="logit-row"><span class="positive">Điểm (+)</span><b>${fmt(t.positive_logits[ei][ri])}</b></div><div class="logit-row"><span class="negative">Điểm (−)</span><b>${fmt(t.negative_logits[ei][ri])}</b></div>`;if(s===9)body+=`<div class="score-difference">${fmt(t.scores[ei][ri])}</div>`;else if(t.encoding?.classifier_contributions){const contributions=t.encoding.classifier_contributions[state.selected],bias=t.encoding.classifier_bias;body+=`<div class="classifier-sum">Σ đóng góp: ${fmt(contributions.reduce((a,b)=>a+b,0))}<br>Bias: ${fmt(bias)}</div>`;}caption=s===8?'Cùng trọng số w và bias b cho hai nhánh.':'Hiệu điểm lớn nhất thắng.';}
-  $('inspectorBody').innerHTML=(s===0?'':`<p class="hypothesis-statement">${hypothesis(s===9?counterpart(true):state.selected,true)}</p>`)+`<div class="inspector-section">${body}</div><p class="inspector-note">${esc(caption)}</p>`;
+  const diag=typeof diagnoseEvidence==='function'?diagnoseEvidence(t,ei):null;
+  let diagHTML='';
+  if(diag&&(diag.status==='wrong'||diag.status==='warn')){
+    const goldTxt=diag.gold==='__none__'?'∅ Không có quan hệ':nice(diag.gold||'');
+    let stepNote=diag.reason;
+    if(s===0||s===1)stepNote=`Dự đoán: ${nice(t.predictions[ei].relation)} · Nhãn chuẩn: ${goldTxt}. ${diag.headline}.`;
+    else if(s===2)stepNote='BERT mã hóa chung câu và schema: từ khóa phụ trong câu dễ kéo Cross-Attention tại [HEAD]/[TAIL] khỏi động từ cốt lõi.';
+    else if(s===3)stepNote='Hạn chế Bước 04: EntityRep chỉ đọc 6 vị trí biên ([H],[T],[HEAD],[/HEAD],[TAIL],[/TAIL]), bỏ qua động từ ở giữa nên dễ nhầm quan hệ đồng kiểu hoặc ngược chiều.';
+    else if(s===4)stepNote='Hai nhánh Sign(+) và Sign(−) biến đổi độc lập; khi câu có phủ định hoặc từ khóa nhiễu, hai nhánh dễ đồng âm hoặc đồng dương.';
+    else if(s===5||s===6)stepNote='Hạn chế Bước 06–07: Thiếu ràng buộc loại trừ nội câu; ứng viên sai tự tin vẫn phát W ≈ 1 sang toàn mạng (bấm Ma trận X-Ray → Nhãn chuẩn để xem ô vi phạm đỏ).';
+    else if(s===7)stepNote=`Hạn chế Bước 08: Gate bottleneck bão hòa λ = ${fmt(t.gates[state.selected])}, nên nhánh toàn cục (1−λ) gần 0 và không thể sửa lỗi cục bộ.`;
+    diagHTML=`<div class="inspector-diag ${diag.status}"><strong>${diag.status==='wrong'?'✗ Giải thích lỗi (Hạn chế)':'⚠ Cảnh báo hạn chế'}</strong><p>${esc(stepNote)}</p></div>`;
+  }
+  $('inspectorBody').innerHTML=(s===0?'':`<p class="hypothesis-statement">${hypothesis(s===9?counterpart(true):state.selected,true)}</p>`)+`<div class="inspector-section">${body}</div><p class="inspector-note">${esc(caption)}</p>${diagHTML}`;
   $('inspectorBody').querySelectorAll('[data-incoming]').forEach(b=>b.onclick=()=>{if(s===5){finishScene();state.sourceRank=Number(b.dataset.rank);state.linkView='pair';state.matrix=false;renderScene(false);renderInspector();}else selectProp(+b.dataset.incoming);});
 }
 function pipelineDetails(){
-  const t=trace(),s=Math.max(0,state.step),g=t.gates[state.selected];
+  const t=trace(),s=Math.max(0,state.step),g=t.gates[state.selected],meta=t.metadata||{};
+  let gateNote=meta.gate_type==='bottleneck'
+    ?'Gate học được dạng bottleneck (6144 → 768 → 1) nhận [local; global], cân bằng hai nguồn rồi chuyển tiếp. Đây là xấp xỉ soft disjunction, không phải phần trăm nguyên nhân.'
+    :'Gate học được nhận [local; global], cân bằng hai nguồn rồi chuyển tiếp. Đây là xấp xỉ soft disjunction, không phải phần trăm nguyên nhân.';
+  if(t.backend==='checkpoint'&&meta.gate_type==='bottleneck'&&g>0.99){
+    gateNote+=' Trên checkpoint hiện tại, gate bottleneck trong chế độ Cả hồ sơ thường bão hòa gần λ ≈ 1.0 (ưu tiên mạnh biểu diễn cục bộ).';
+  }
   const formula=['sentence + head span + tail span','p = schema⁺ [SEP] sentence; ¬p = schema⁻ [SEP] sentence','BERT(input_ids, attention_mask)','EntityRep = LN((start + end)/2 + Dropout(GELU(W[start; end; start⊙end; start−end])))','Sign(x) = LN(m + Dropout(FFN₃(m))); m = sigmoid(FFN₁(x)) ⊙ FFN₂(x)','W = sigmoid(proj₁(V) · proj₂(V)ᵀ); Wᵢᵢ = 0','vᵢ_global = Σⱼ Wᵢⱼvⱼ',`vᵢ_final = ${fmt(g)}vᵢ + ${fmt(1-g)}vᵢ_global`,'logit = wᵀv_final + b','r̂ = argmaxᵣ(logit⁺ − logit⁻)'];
-  const notes=['H và T là hai span được cung cấp, không phải một bước NER tự động.','Schema gồm vị từ quan hệ và loại của H/T. Hai schema dùng trong code nguồn được giữ nguyên.','Đây là đường inference. Với checkpoint, token và đặc trưng hiển thị lấy từ tokenizer/encoder thật; chế độ mô phỏng dùng sơ đồ và đặc trưng minh họa. Không hiển thị attention giả.','Các marker câu tạo đặc trưng head và tail; các placeholder schema đi qua Relation (FFN, residual, LayerNorm).','Cùng một Sign áp dụng cho đặc trưng quan hệ và cặp thực thể trong mỗi nhánh. Sau đó nối hai kết quả thành vector mệnh đề.','Giữ đúng chiều theo code: hàng i nhận nguồn cột j. Không chuẩn hóa tổng hàng; tự nối đường chéo bị loại bỏ.','Hình chỉ vẽ vài nguồn; tổng thực sử dụng toàn bộ mệnh đề trong batch, trừ tự liên kết. Đây là phép xấp xỉ soft Modus Ponens.','Gate học được nhận [local; global], cân bằng hai nguồn rồi chuyển tiếp. Đây là xấp xỉ soft disjunction, không phải phần trăm nguyên nhân.','Classifier tuyến tính dùng chung cho các mệnh đề. Inference giữ logits, không biến chúng thành phần trăm tin cậy.','Chọn trong tập ứng viên; không có bộ phát hiện no-relation. Zero-shot cần đối chiếu nhãn ứng viên với train_labels.'];
-  $('detailBody').innerHTML=`<div class="overline">${esc(STEPS[s].name)}</div><div class="detail-formula">${appendixEquation(s,formula[s])}</div><p class="detail-copy">${esc(notes[s])}</p><div class="detail-schema">${esc(prop().input_text)}</div><p class="detail-copy">Nguồn: ${t.backend==='checkpoint'?'checkpoint G-NSR':'encoder từ khóa minh họa, không phải trọng số đã huấn luyện'}. Từng câu = ngắt liên kết giữa câu trên cùng checkpoint.</p><details><summary>Trong lúc huấn luyện</summary><p class="detail-copy">L = ζ₁ L_prediction + ζ₂ L_implication. Prediction loss giám sát hai nhánh; implication loss dùng bảng chân trị kéo theo (đúng → sai nhận 0). Demo này chỉ chạy inference, không cập nhật trọng số.</p></details>`;
+  const notes=['H và T là hai span được cung cấp, không phải một bước NER tự động.','Schema gồm vị từ quan hệ và loại của H/T. Hai schema dùng trong code nguồn được giữ nguyên.','Đây là đường inference. Với checkpoint, token và đặc trưng hiển thị lấy từ tokenizer/encoder thật; chế độ mô phỏng dùng sơ đồ và đặc trưng minh họa. Không hiển thị attention giả.','Các marker câu tạo đặc trưng head và tail; các placeholder schema đi qua Relation (FFN, residual, LayerNorm).','Cùng một Sign áp dụng cho đặc trưng quan hệ và cặp thực thể trong mỗi nhánh. Sau đó nối hai kết quả thành vector mệnh đề.','Giữ đúng chiều theo code: hàng i nhận nguồn cột j. Không chuẩn hóa tổng hàng; tự nối đường chéo bị loại bỏ.','Hình chỉ vẽ vài nguồn; tổng thực sử dụng toàn bộ mệnh đề trong batch, trừ tự liên kết. Đây là phép xấp xỉ soft Modus Ponens.',gateNote,'Classifier tuyến tính dùng chung cho các mệnh đề. Inference giữ logits, không biến chúng thành phần trăm tin cậy.','Chọn trong tập ứng viên; không có bộ phát hiện no-relation. Zero-shot cần đối chiếu nhãn ứng viên với train_labels.'];
+  let metaHTML='';
+  if(t.backend==='checkpoint'){
+    const zsText=meta.zero_shot_verified===true?'Zero-shot đã xác minh (0 nhãn trùng train)':Array.isArray(meta.seen_candidate_labels)&&meta.seen_candidate_labels.length?`Có nhãn đã học: ${meta.seen_candidate_labels.join(', ')}`:'Chưa có metadata train_labels';
+    const gateLabel=meta.gate_type==='bottleneck'?'Bottleneck (4.72M)':'FeedForward (302M)';
+    const devF1=typeof meta.dev_f1==='number'?`${(meta.dev_f1*100).toFixed(2)}%`:'—';
+    const epochText=meta.epoch!=null?(meta.num_epochs_trained?`${meta.epoch+1} / ${meta.num_epochs_trained}`:String(meta.epoch+1)):'—';
+    const runtime=state.bundle?.seconds!=null?`${state.bundle.seconds}s (${String(meta.device||'cpu').toUpperCase()})`:String(meta.device||'cpu').toUpperCase();
+    const tcText=meta.use_type_constraints===false?'Đã tắt (...)':'Đang bật (...)';
+    metaHTML=`<div class="detail-meta"><div><span>Checkpoint</span><b>${esc(meta.checkpoint_name||'checkpoint')}</b></div><div><span>Backbone</span><b>${esc(meta.encoder_name||'BERT')}</b></div><div><span>Gate</span><b>${esc(gateLabel)}</b></div><div><span>Dev F1 · Epoch</span><b>${esc(devF1)} · Ep ${esc(epochText)}</b></div><div><span>Kiểm tra Zero-shot</span><b>${esc(zsText)}</b></div><div><span>Ràng buộc kiểu · Runtime</span><b>${esc(tcText)} · ${esc(runtime)}</b></div></div>`;
+  }
+  $('detailBody').innerHTML=`<div class="overline">${esc(STEPS[s].name)}</div><div class="detail-formula">${appendixEquation(s,formula[s])}</div><p class="detail-copy">${esc(notes[s])}</p>${metaHTML}<div class="detail-schema">${esc(prop().input_text)}</div><p class="detail-copy">Nguồn: ${t.backend==='checkpoint'?'checkpoint G-NSR':'encoder từ khóa minh họa, không phải trọng số đã huấn luyện'}. Từng câu = ngắt liên kết giữa câu trên cùng checkpoint.</p><details><summary>Trong lúc huấn luyện</summary><p class="detail-copy">L = ζ₁ L_prediction + ζ₂ L_implication. Prediction loss giám sát hai nhánh; implication loss dùng bảng chân trị kéo theo (đúng → sai nhận 0). Demo này chỉ chạy inference, không cập nhật trọng số.</p></details>`;
   $('detailDialog').showModal();
 }

@@ -50,11 +50,24 @@ class Evidence:
         return " ".join(text.split())
 
 
+def strip_type_constraints(template: str) -> str:
+    """Remove parenthesized entity type constraints from a relation template."""
+    cleaned = re.sub(r"\s*\([^)]*\)", "", template)
+    return re.sub(r"\s+", " ", cleaned).strip()
+
+
 @dataclass(frozen=True)
 class Schema:
     relation: str
     positive_template: str
     negative_template: str
+
+    def without_type_constraints(self) -> "Schema":
+        return Schema(
+            relation=self.relation,
+            positive_template=strip_type_constraints(self.positive_template),
+            negative_template=strip_type_constraints(self.negative_template),
+        )
 
     @classmethod
     def parse(cls, row: dict) -> "Schema":
@@ -78,8 +91,8 @@ def load_schemas(path: Path | None = None) -> dict[str, Schema]:
 
 
 def parse_schemas(rows: list) -> dict[str, Schema]:
-    if not isinstance(rows, list) or not rows or len(rows) > 100:
-        raise ValueError("Schema JSON phải là danh sách từ 1 đến 100 quan hệ.")
+    if not isinstance(rows, list) or not rows or len(rows) > 200:
+        raise ValueError("Schema JSON phải là danh sách từ 1 đến 200 quan hệ.")
     parsed = [Schema.parse(row) for row in rows]
     if len({s.relation for s in parsed}) != len(parsed):
         raise ValueError("Tên quan hệ trong schema không được trùng nhau.")
