@@ -15,85 +15,95 @@
           <button type="button" id="ioBrushHead" class="io-brush-btn active" data-brush-btn="H" aria-pressed="true" title="Bấm hoặc kéo qua từ để chọn HEAD"><span class="io-brush-dot head"></span>HEAD</button>
           <button type="button" id="ioBrushTail" class="io-brush-btn" data-brush-btn="T" aria-pressed="false" title="Bấm hoặc kéo qua từ để chọn TAIL"><span class="io-brush-dot tail"></span>TAIL</button>
         </div>
-        <label class="io-gold-inline" title="Gán nhãn chuẩn để hệ thống chẩn đoán lỗi &amp; kiểm tra vi phạm X-Ray T*/F*"><span>Chuẩn</span><select id="ioGoldSelect"></select></label>
-        <button type="button" id="ioEditSentBtn" class="io-edit-sent-btn" aria-expanded="false" title="Sửa hoặc dán câu tiếng Anh">✎ Sửa câu</button>
+        <label class="io-gold-inline" title="Gán nhãn chuẩn nếu muốn đối chiếu (không bắt buộc)"><span>Chuẩn</span><select id="ioGoldSelect"></select></label>
+        <button type="button" id="ioBlankSoloBtn" class="io-edit-sent-btn" title="Xóa trắng để tự nhập 1 câu bất kỳ và chọn HEAD / TAIL">✎ Nhập 1 câu mới</button>
+        <button type="button" id="ioSoloSentenceBtn" class="io-edit-sent-btn" title="Chỉ bật câu đang chọn để chạy suy luận nhanh hơn" hidden>Chỉ giữ câu này</button>
         <button type="button" id="ioClearSpansBtn" class="io-icon-quiet" title="Xóa đánh dấu HEAD/TAIL của câu này" aria-label="Đặt lại đánh dấu">↺</button>
       </div>
     </div>
-    <div id="ioRawEditorWrap" class="io-raw-editor" hidden>
-      <textarea id="ioSentenceInput" rows="1" spellcheck="false" placeholder="Nhập câu tiếng Anh, vd: Apple was founded by Steve Jobs in Cupertino."></textarea>
-      <button type="button" id="ioDoneEditBtn" class="io-done-edit-btn">Xong ✓</button>
+    <div id="ioRawEditorWrap" class="io-raw-editor">
+      <input id="ioSentenceInput" type="text" spellcheck="false" placeholder="Nhập hoặc dán câu tiếng Anh bất kỳ (vd: Apple was founded by Steve Jobs in Cupertino.)" aria-label="Nhập câu tiếng Anh bất kỳ">
+      <button type="button" id="ioClearInputBtn" class="io-input-clear" title="Xóa nội dung để nhập câu khác" aria-label="Xóa câu">×</button>
     </div>
-    <div id="ioTaggerStage" class="io-tagger-stage" data-brush="H" title="Bấm hoặc kéo qua từ để chọn HEAD / TAIL (nhấp đúp vùng trống để sửa văn bản)">
+    <div id="ioTaggerStage" class="io-tagger-stage" data-brush="H" title="Chọn HEAD hoặc TAIL rồi bấm/kéo qua từ để đánh dấu thực thể">
       <svg id="ioArcSvg" class="io-arc-svg" aria-hidden="true"></svg>
       <div id="ioTokenWrap" class="io-token-wrap" role="group" aria-label="Chọn thực thể Head và Tail"></div>
     </div>
-    <div id="ioSpanSummary" class="io-span-summary" aria-live="polite" hidden></div>
+    <div class="io-stage-foot">
+      <div id="ioTriplePreview" class="io-triple-preview" aria-live="polite"></div>
+      <div id="ioSpanSummary" class="io-span-summary" aria-live="polite" hidden></div>
+      <span class="io-stage-tip">Gõ câu ở trên · Chọn bút HEAD/TAIL rồi bấm hoặc kéo qua từ</span>
+    </div>
   </section>
 
   <section id="ioTierRelations" class="io-pane io-tier-relations" aria-label="Tầng 2: Quan hệ ứng viên">
-    <div class="io-tier-head">
-      <div class="io-tier-left">
-        <span class="io-tier-title"><span class="io-step-num">2</span>Quan hệ ứng viên</span>
-        <span id="ioRelCount" class="mono io-count-pill"></span>
-        <button type="button" id="ioTogglePickerBtn" class="io-add-rel-btn" aria-expanded="false">＋ Thêm</button>
-      </div>
-      <div class="io-tier-tools">
-        <div class="io-alchemy-bar" role="group" aria-label="Thử nghiệm Schema &amp; Đối ngẫu">
-          <button type="button" id="ioTypeConstraintsBtn" class="io-alchemy-pill on" role="switch" aria-checked="true" title="Bật/tắt ràng buộc kiểu trong ngoặc đơn (...) theo Table 4 — bấm sẽ chạy lại checkpoint thật">
-            <span class="io-switch-track" aria-hidden="true"><span class="io-switch-thumb"></span></span>
-            <span>Ràng buộc <code class="mono">(...)</code></span>
-          </button>
-          <button type="button" id="ioDualityBtn" class="io-alchemy-pill on" role="switch" aria-checked="true" title="So sánh chấm điểm đối ngẫu (s⁺ − s⁻) với chỉ dùng nhánh khẳng định (s⁺) trên cùng checkpoint — cập nhật tức thì">
-            <span class="io-switch-track" aria-hidden="true"><span class="io-switch-thumb"></span></span>
-            <span id="ioDualityLabel">Đối ngẫu <code class="mono">s⁺−s⁻</code></span>
-          </button>
+    <div class="io-rel-grid">
+      <div class="io-rel-main">
+        <div class="io-tier-head">
+          <div class="io-tier-left">
+            <span class="io-tier-title"><span class="io-step-num">2</span>Quan hệ dự đoán</span>
+            <span id="ioRelCount" class="mono io-count-pill"></span>
+            <span id="ioPoolStatus" class="io-pool-status"></span>
+            <button type="button" id="ioClearRelsBtn" class="io-clear-rels-btn" title="Bỏ chọn toàn bộ quan hệ để chọn lại từ đầu">Xóa hết</button>
+            <button type="button" id="ioTogglePickerBtn" class="io-add-rel-btn" aria-expanded="false">＋ Thêm</button>
+          </div>
+          <div class="io-tier-tools">
+            <div class="io-alchemy-bar" role="group" aria-label="Thử nghiệm Schema &amp; Đối ngẫu">
+              <button type="button" id="ioTypeConstraintsBtn" class="io-alchemy-pill on" role="switch" aria-checked="true" title="Bật/tắt ràng buộc kiểu (...) — bấm sẽ chạy lại mô hình">
+                <span class="io-switch-track" aria-hidden="true"><span class="io-switch-thumb"></span></span>
+                <span>Ràng buộc <code class="mono">(...)</code></span>
+              </button>
+              <button type="button" id="ioDualityBtn" class="io-alchemy-pill on" role="switch" aria-checked="true" title="So sánh đối ngẫu (s⁺ − s⁻) với chỉ nhánh khẳng định (s⁺)">
+                <span class="io-switch-track" aria-hidden="true"><span class="io-switch-thumb"></span></span>
+                <span id="ioDualityLabel">Đối ngẫu</span>
+              </button>
+            </div>
+          </div>
+        </div>
+        <div class="io-rel-selected-body">
+          <div id="ioSelectedSchemas" class="io-chips"></div>
+          <div id="ioAlchemyPreview" class="io-alchemy-preview" hidden></div>
         </div>
       </div>
-    </div>
-    <div class="io-rel-bar">
-      <div id="ioSelectedSchemas" class="io-chips"></div>
-      <div class="io-run-cluster">
-        <span id="ioDirtyStatus" class="io-dirty-status" hidden></span>
-        <button type="button" id="ioLiveDemoBtn" class="io-live-btn" title="Chạy checkpoint (nếu có thay đổi) rồi phát ngay 10 bước suy luận">10 bước ▶</button>
-        <button type="button" id="ioRunBtn" class="io-run-btn">▶ Chạy suy luận</button>
-      </div>
-    </div>
-    <div id="ioAlchemyPreview" class="io-alchemy-preview" hidden></div>
-    <div id="ioSchemaDrawer" class="io-schema-drawer" hidden>
-      <div class="io-search-row">
-        <input id="ioSchemaSearch" type="search" placeholder="Tìm trong 107 quan hệ hoặc gõ tên quan hệ mới…">
-        <label class="io-check"><input type="checkbox" id="ioUnseenOnly"> Chỉ chưa học</label>
-      </div>
-      <div id="ioQuickCreate" class="io-quick-create" hidden></div>
-      <div id="ioSchemaPicker" class="io-schema-picker"></div>
+
+      <aside id="ioSchemaDrawer" class="io-schema-drawer" aria-label="Danh sách quan hệ chưa học và đã học">
+        <div class="io-drawer-head">
+          <div class="io-repo-tabs three" role="tablist" aria-label="Lọc kho quan hệ">
+            <button type="button" id="ioRepoAllBtn" class="io-repo-tab active" role="tab" aria-selected="true" title="Hiển thị cả quan hệ chưa học và đã học">
+              <span>Tất cả</span><b id="ioRepoAllCount" class="mono"></b>
+            </button>
+            <button type="button" id="ioRepoUnseenBtn" class="io-repo-tab" role="tab" aria-selected="false" title="Các quan hệ mô hình chưa học khi huấn luyện (Zero-shot)">
+              <span class="io-dot zs"></span><span>Chưa học</span><b id="ioRepoUnseenCount" class="mono"></b>
+            </button>
+            <button type="button" id="ioRepoSeenBtn" class="io-repo-tab" role="tab" aria-selected="false" title="Các quan hệ đã xuất hiện trong tập huấn luyện">
+              <span class="io-dot seen"></span><span>Đã học</span><b id="ioRepoSeenCount" class="mono"></b>
+            </button>
+          </div>
+        </div>
+        <div class="io-search-row">
+          <input id="ioSchemaSearch" type="search" placeholder="Tìm hoặc nhập tên quan hệ mới…">
+        </div>
+        <div id="ioQuickCreate" class="io-quick-create" hidden></div>
+        <div id="ioSchemaPicker" class="io-schema-picker"></div>
+      </aside>
     </div>
   </section>
 
-  <section id="ioTierOutput" class="io-pane io-output-pane" aria-label="Tầng 3: Kết quả dự đoán">
-    <div class="io-output-head">
-      <div class="io-tier-left">
-        <span class="io-tier-title"><span class="io-step-num">3</span>Kết quả dự đoán</span>
-        <span id="ioOutputMeta" class="io-output-meta mono"></span>
-      </div>
-      <div class="io-output-controls">
-        <div class="io-seg" role="group" aria-label="Kiểu hiển thị kết quả">
-          <button type="button" id="ioOutCardsBtn" class="active" aria-pressed="true" title="Hiển thị thẻ kết quả và bảng điểm">Thẻ</button>
-          <button type="button" id="ioOutGraphBtn" aria-pressed="false" title="Hiển thị đồ thị tri thức từ các câu đang bật">Đồ thị</button>
-          <button type="button" id="ioOutLogBtn" aria-pressed="false" title="Tổng hợp lỗi thực nghiệm từ Log và 5 hạn chế kiến trúc G-NSR">Hồ sơ Lỗi</button>
-        </div>
-        <span class="io-ctrl-sep" aria-hidden="true"></span>
-        <div class="io-seg" role="group" aria-label="Phạm vi suy luận I/O">
-          <button type="button" id="ioLocalBtn" aria-pressed="false" title="Local: ngắt liên kết giữa các câu">Từng câu</button>
-          <button type="button" id="ioGlobalBtn" class="active" aria-pressed="true" title="Global: các câu cùng tham gia suy luận">Cả hồ sơ</button>
-        </div>
-      </div>
+  <footer id="ioActionDock" class="io-action-dock" aria-label="Điều khiển suy luận và kết quả">
+    <div class="io-dock-left">
+      <span id="ioDirtyStatus" class="io-dirty-status" hidden></span>
+      <span id="ioDockSummary" class="io-dock-summary"></span>
     </div>
-    <div id="ioLoadingBar" class="io-loading-bar" aria-hidden="true"></div>
-    <div class="io-pane-body" id="ioOutputScroll">
-      <div id="ioResults" class="io-results"></div>
+    <div class="io-run-cluster">
+      <button type="button" id="ioLiveDemoBtn" class="io-live-btn" title="Phát minh họa 10 bước suy luận">10 bước ▶</button>
+      <button type="button" id="ioOpenOutputBtn" class="io-output-trigger" aria-haspopup="dialog" aria-controls="ioOutputDialog" title="Xem lại Kết quả dự đoán, Đồ thị và Hồ sơ Lỗi">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19h16M7 15V9m5 6V5m5 10v-4"/></svg>
+        <span>Kết quả</span>
+        <span id="ioOutputBadge" class="io-output-badge mono"></span>
+      </button>
+      <button type="button" id="ioRunBtn" class="io-run-btn">▶ Chạy suy luận</button>
     </div>
-  </section>
+  </footer>
 </section>
 <main class="studio"><nav id="stepNav" class="pipeline-nav" aria-label="Các bước pipeline"></nav><section class="stage-panel" aria-label="Sân khấu giải thích G-NSR">
 <div class="stage-top"><div class="mode-toggle" role="group" aria-label="Phạm vi suy luận"><button id="localBtn" aria-pressed="false" title="Local: ngắt liên kết giữa các câu">Từng câu</button><button id="globalBtn" class="active" aria-pressed="true" title="Global: các câu cùng tham gia suy luận">Cả hồ sơ</button></div><div id="stageMeta" class="stage-meta">3 câu · 12 giả thuyết</div><button id="matrixBtn" class="icon-button" aria-label="Bật ma trận liên kết" title="Đồ thị / Ma trận"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="6" height="6" rx="1"/><rect x="15" y="3" width="6" height="6" rx="1"/><rect x="3" y="15" width="6" height="6" rx="1"/><rect x="15" y="15" width="6" height="6" rx="1"/></svg></button></div>
@@ -108,4 +118,31 @@
 <dialog id="editDialog"><form id="editForm"><div class="dialog-heading"><h2 id="editTitle">Sửa bằng chứng</h2><button type="button" class="icon-button close-dialog" aria-label="Đóng">×</button></div><label for="editText">Câu và cặp thực thể</label><textarea id="editText" rows="5" spellcheck="false" placeholder="The [H]Luma River[/H] flows into the [T]Azure Sea[/T]." required></textarea><div class="marker-help"><span>[H] head [/H]</span><span>[T] tail [/T]</span></div><div class="dialog-footer"><button type="button" id="deleteBtn" class="quiet-button danger">Xóa câu</button><button type="submit" class="accent-button">Lưu & chạy</button></div></form></dialog>
 <dialog id="settingsDialog"><form id="settingsForm"><div class="dialog-heading"><h2>Thiết lập</h2><button type="button" class="icon-button close-dialog" aria-label="Đóng">×</button></div><label for="backendSelect">Nguồn tính toán</label><select id="backendSelect"><option value="teaching">Minh họa tương tác</option><option value="checkpoint">Checkpoint G-NSR</option></select><div id="checkpointFields" hidden><label for="checkpointPath">Đường dẫn checkpoint (.pt)</label><input id="checkpointPath" list="checkpointOptions" placeholder="D:/.../seed_0.pt"><datalist id="checkpointOptions"></datalist><label for="deviceSelect">Thiết bị</label><select id="deviceSelect"><option value="cpu">CPU</option><option value="cuda">CUDA</option></select><small>Hỗ trợ checkpoint NSR (seed_0.pt) và CS221_GNSR (best.pt + tokenizer/).</small></div><label>Quan hệ ứng viên <span id="relationCount"></span></label><input id="schemaSearch" placeholder="Tìm quan hệ…" aria-label="Tìm quan hệ"><div id="schemaOptions" class="schema-options"></div><label class="import-label" for="schemaUpload">Nhập schema JSON<input id="schemaUpload" type="file" accept=".json,application/json"></label><div class="dialog-footer"><span class="muted">2–15 nhãn</span><button type="submit" class="accent-button">Áp dụng & chạy</button></div></form></dialog>
 <dialog id="detailDialog"><div class="dialog-heading"><h2>Phụ lục · Công thức & chi tiết</h2><button class="icon-button close-dialog" aria-label="Đóng">×</button></div><div id="detailBody"></div></dialog>
+<dialog id="ioOutputDialog" class="io-output-dialog" data-output-view="cards" aria-labelledby="ioOutputTitle">
+  <div class="io-dialog-shell">
+    <div class="io-output-head">
+      <div class="io-tier-left">
+        <span class="io-tier-title" id="ioOutputTitle"><span class="io-step-num">3</span>Kết quả dự đoán</span>
+        <span id="ioOutputMeta" class="io-output-meta mono"></span>
+      </div>
+      <div class="io-output-controls">
+        <div class="io-seg" role="group" aria-label="Kiểu hiển thị kết quả">
+          <button type="button" id="ioOutCardsBtn" class="active" aria-pressed="true" title="Hiển thị bảng xếp hạng điểm quan hệ">Xếp hạng</button>
+          <button type="button" id="ioOutGraphBtn" aria-pressed="false" title="Hiển thị đồ thị tri thức từ các câu đang bật">Đồ thị</button>
+          <button type="button" id="ioOutLogBtn" aria-pressed="false" title="Tổng hợp lỗi thực nghiệm từ Log và 5 hạn chế kiến trúc G-NSR">Hồ sơ Lỗi</button>
+        </div>
+        <span class="io-ctrl-sep" aria-hidden="true"></span>
+        <div class="io-seg" role="group" aria-label="Phạm vi suy luận I/O">
+          <button type="button" id="ioLocalBtn" aria-pressed="false" title="Local: ngắt liên kết giữa các câu">Từng câu</button>
+          <button type="button" id="ioGlobalBtn" class="active" aria-pressed="true" title="Global: các câu cùng tham gia suy luận">Cả hồ sơ</button>
+        </div>
+        <button type="button" id="ioCloseOutputBtn" class="icon-button close-dialog" aria-label="Đóng kết quả">×</button>
+      </div>
+    </div>
+    <div id="ioLoadingBar" class="io-loading-bar" aria-hidden="true"></div>
+    <div class="io-pane-body" id="ioOutputScroll">
+      <div id="ioResults" class="io-results"></div>
+    </div>
+  </div>
+</dialog>
 </div><script src="theme.js"></script><script src="motion.js"></script><script src="pipeline.js"></script><script src="research.js"></script><script src="io.js"></script><script src="studio.js"></script></body></html>

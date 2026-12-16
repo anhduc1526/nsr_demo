@@ -157,7 +157,7 @@ function receive(args){
     state.selected=Math.max(0,trace().propositions.findIndex(p=>p.id===oldSelected));
     state.positions={};
     syncIODraftFromConfig();
-    if(args.error){ioState.autoPlayAfterRun=false;notify(args.error,true);}else{$("toast").hidden=true;}
+    if(args.error){ioState.autoPlayAfterRun=false;ioState.awaitingResult=false;notify(args.error,true);}else{$("toast").hidden=true;}
   }
   const backend=state.bundle.global.backend,meta=state.bundle.global.metadata||{};
   if(backend==="checkpoint"){
@@ -197,13 +197,17 @@ function receive(args){
     return;
   }
   renderIOWorkbench();renderCards();renderScene();renderInspector();renderPlayer();resize();
+  if(changed&&ioState.awaitingResult&&!args.error&&state.view==="io"){
+    ioState.awaitingResult=false;
+    openOutputDialog();
+  }
 }
 window.addEventListener("message",event=>{if(event.source===parent&&event.data?.type==="streamlit:render")receive(event.data.args);});
 
 function finishScene(){state.playing=false;state.stopAt=null;state.time=(Math.max(0,state.step)+1)*STEP_SECONDS-.001;}
 function selectProp(index){const previous=state.step===5&&state.linkView!=="pair"&&!state.matrix?positionNodes(visibleNodes()):null;finishScene();state.selected=index;state.sourceRank=0;const cardIndex=state.config.cards.findIndex(c=>c.id===prop().evidence_id);state.evidencePage=Math.floor(Math.max(0,cardIndex)/cardsPerPage());renderInspector();renderScene(false);renderCards();if(previous&&!state.reduced){$("sceneContent").querySelectorAll('[data-node]').forEach(el=>{const prior=previous[+el.dataset.node];if(prior)el.animate([{transform:`translate(${prior.x-Number(el.dataset.x)}px,${prior.y-Number(el.dataset.y)}px)`},{transform:'translate(0,0)'}],{duration:480,easing:'cubic-bezier(.2,.8,.2,1)'});});$("sceneContent").querySelector('.scene-wires').animate([{opacity:0},{opacity:0,offset:.45},{opacity:1}],{duration:480});}}
 function selectEvidence(id){const index=trace().propositions.findIndex(p=>p.evidence_id===id&&p.positive);if(index>=0)selectProp(index);}
-function setMode(mode){finishScene();state.mode=mode;renderScene(false);renderInspector();renderCards();renderIOOutput();}
+function setMode(mode){finishScene();state.mode=mode;renderScene(false);renderInspector();renderCards();renderIOFooter();renderTaggerStage(false);renderIOOutput();}
 function setTime(t,pause=true){state.time=Math.max(0,Math.min(DURATION-.001,t));if(pause){state.playing=false;state.stopAt=null;}const step=Math.min(STEPS.length-1,Math.floor(state.time/STEP_SECONDS));if(step!==state.step){state.step=step;renderScene();renderInspector();}Motion.update();renderPlayer();}
 function goStep(step){setTime(step*STEP_SECONDS+(state.reduced?STEP_SECONDS-.001:0));state.stopAt=(step+1)*STEP_SECONDS-.001;state.playing=!state.reduced;renderPlayer();}
 function play(){if(state.playing){state.playing=false;}else{if(state.time>=DURATION-.1)setTime(0);else if(state.time%STEP_SECONDS>STEP_SECONDS-.03)setTime(state.step*STEP_SECONDS);state.stopAt=null;state.playing=true;}renderPlayer();}

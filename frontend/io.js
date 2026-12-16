@@ -8,30 +8,78 @@ const ioState = {
   brush: "H",
   dirty: false,
   pickerOpen: false,
+  repoTab: "all",
   autoPlayAfterRun: false,
+  awaitingResult: false,
   drag: null,
   justTaggedRange: null,
   useTypeConstraints: true,
   useDuality: true,
   outputView: "cards",
+  modalCardId: null,
   logDomainFilter: "all",
   editingText: false,
 };
 
+const REFERENCE_TRAIN_SET = new Set([
+  "after a work by","applies to jurisdiction","architect","characters","child","competition class",
+  "composer","constellation","contains administrative territorial entity","country","country of citizenship",
+  "country of origin","crosses","developer","director","distributor","father","field of work","followed by",
+  "follows","genre","has part","head of government","headquarters location","instance of","instrument",
+  "language of work or name","league","licensed to broadcast to","located in or next to body of water",
+  "located in the administrative territorial entity","located on terrain feature","location",
+  "location of formation","main subject","manufacturer","member of","member of political party",
+  "military branch","military rank","mother","mouth of the watercourse","nominated for","notable work",
+  "occupant","occupation","operating system","original broadcaster","original language of film or TV show",
+  "original network","owned by","part of","participant","participating team","performer",
+  "place served by transport hub","platform","position held","position played on team / speciality",
+  "publisher","record label","religion","residence","said to be the same as","screenwriter","sibling",
+  "sport","sports season of league or competition","spouse","subsidiary","successful candidate",
+  "taxon rank","tributary","voice type","winner","work location",
+]);
+
+function isDesktopRelationSplit(){
+  return window.innerWidth > 760;
+}
+
+function openOutputDialog(tab = null){
+  if(tab) ioState.outputView = tab;
+  if(ioState.activeCardId) ioState.modalCardId = ioState.activeCardId;
+  const dlg = $("ioOutputDialog");
+  if(!dlg) return;
+  renderIOOutput();
+  if(!dlg.open) dlg.showModal();
+}
+
+function closeOutputDialog(){
+  const dlg = $("ioOutputDialog");
+  if(dlg && dlg.open) dlg.close();
+}
+
+function flashOutputReady(){
+  const btn = $("ioOpenOutputBtn");
+  if(!btn) return;
+  btn.classList.remove("is-fresh");
+  void btn.offsetWidth;
+  btn.classList.add("is-fresh");
+}
+
 const IO_RESERVED = ["[HEAD]","[/HEAD]","[TAIL]","[/TAIL]","[SEP]","[CLS]","[PAD]","[MASK]","[UNK]"];
 
-function seenTrainSet(){
+function seenTrainInfo(){
   const meta = state.bundle?.global?.metadata;
   if(state.bundle?.global?.backend === "checkpoint" && Array.isArray(meta?.train_labels)){
-    return new Set(meta.train_labels);
+    return {set: new Set(meta.train_labels), isRef: false};
   }
-  return null;
+  return {set: REFERENCE_TRAIN_SET, isRef: true};
+}
+
+function seenTrainSet(){
+  return seenTrainInfo().set;
 }
 
 function schemaTagKind(relation){
-  const seen = seenTrainSet();
-  if(!seen) return "sim";
-  return seen.has(relation) ? "seen" : "zs";
+  return seenTrainSet().has(relation) ? "seen" : "zs";
 }
 
 function validateMarkedClient(raw){
@@ -139,22 +187,21 @@ function ioAllSchemas(){
 function markIODirty(){
   ioState.dirty = true;
   renderIOFooter();
+  const card = activeCard();
+  if(card){
+    const {plain, headSpan, tailSpan} = parseMarkedToSpans(card.marked);
+    renderSpanSummary(plain, headSpan, tailSpan);
+    requestAnimationFrame(() => drawIOArc(false));
+  }
 }
 
 function setEditingSentence(open, focusInput = false){
   ioState.editingText = !!open;
-  const wrap = $("ioRawEditorWrap"), btn = $("ioEditSentBtn"), ta = $("ioSentenceInput");
-  if(wrap) wrap.hidden = !ioState.editingText;
-  if(btn){
-    btn.classList.toggle("active", ioState.editingText);
-    btn.setAttribute("aria-expanded", String(ioState.editingText));
-    btn.textContent = ioState.editingText ? "Ẩn ô nhập" : "✎ Sửa câu";
-  }
-  if(focusInput && ioState.editingText && ta){
+  const ta = $("ioSentenceInput");
+  if(focusInput && ta){
     ta.focus();
-  }else{
-    requestAnimationFrame(() => drawIOArc(false));
   }
+  requestAnimationFrame(() => drawIOArc(false));
 }
 
 function syncIODraftFromConfig(){
@@ -166,6 +213,9 @@ function syncIODraftFromConfig(){
   ioState.activeCardId = keep ? keep.id : (ioState.cards.find(c => c.active)?.id || ioState.cards[0]?.id || null);
   ioState.dirty = false;
   ioState.justTaggedRange = null;
+  if(ioState.awaitingResult){
+    requestAnimationFrame(flashOutputReady);
+  }
   const card = activeCard();
   const plain = card ? parseMarkedToSpans(card.marked).plain : "";
   if($("ioSentenceInput") && card){
@@ -195,6 +245,12 @@ function renderSentenceTabs(){
     </div>`;
   }).join("");
   if(addBtn) addBtn.disabled = ioState.cards.length >= 8 || !!state.pending;
+  const soloBtn = $("ioSoloSentenceBtn");
+  if(soloBtn){
+    const activeCnt = ioState.cards.filter(c => c.active).length;
+    const cur = activeCard();
+    soloBtn.hidden = !(activeCnt > 1 || (cur && !cur.active));
+  }
 
   tabsEl.querySelectorAll("[data-io-pick]").forEach(btn => btn.onclick = () => {
     ioState.activeCardId = btn.dataset.ioPick;
@@ -270,10 +326,11 @@ function drawIOArc(animate = false){
     return {cx: (left + right) / 2, top: minTop - sr.top + scrollY};
   };
   const h = unionBox(heads), t = unionBox(tails);
-  const hx = h.cx, hy = h.top - 6;
-  const tx = t.cx, ty = t.top - 6;
+  const hx = h.cx, hy = h.top - 18;
+  const tx = t.cx, ty = t.top - 18;
   const dist = Math.hypot(tx - hx, ty - hy);
-  const lift = Math.min(34, Math.max(26, dist * 0.11));
+  const multiLine = Math.abs(ty - hy) > 22;
+  const lift = Math.min(42, Math.max(24, dist * 0.11)) + (multiLine ? 18 : 0);
   const cx = (hx + tx) / 2;
   const cy = Math.max(8, Math.min(hy, ty) - lift);
 
@@ -285,7 +342,7 @@ function drawIOArc(animate = false){
 
   // Midpoint of quadratic Bezier at t=0.5, lifted cleanly above HEAD/TAIL corner pills
   const mx = 0.25 * hx + 0.5 * cx + 0.25 * tx;
-  const my = Math.max(13, Math.min(Math.min(hy, ty) - 21, 0.25 * hy + 0.5 * cy + 0.25 * ty));
+  const my = Math.max(13, Math.min(Math.min(hy, ty) - 16, 0.25 * hy + 0.5 * cy + 0.25 * ty));
 
   // Check if current card has a synced prediction label
   const card = activeCard();
@@ -299,7 +356,7 @@ function drawIOArc(animate = false){
       hasPred = true;
     }
   }
-  const pillW = Math.min(220, Math.max(28, textWidth(label, 10.5, "Inter") + 22));
+  const pillW = Math.min(240, Math.max(32, textWidth(label, 12.5, "Inter") + 26));
   const approxLen = Math.round(dist + lift * 1.3);
   const pulse = (!state.reduced && hasPred)
     ? `<circle r="2.6" fill="var(--signal-positive)"><animateMotion dur="2.1s" repeatCount="indefinite" path="${d}"/></circle>`
@@ -351,6 +408,9 @@ function syncGoldSelect(){
       });
     }
     renderIOOutput();
+    renderIOFooter();
+    const {plain: p2, headSpan: hs2, tailSpan: ts2} = parseMarkedToSpans(card.marked);
+    renderSpanSummary(p2, hs2, ts2);
     if(state.view === "pipeline"){
       renderInspector();
       renderScene(false);
@@ -361,9 +421,41 @@ function syncGoldSelect(){
 function renderSpanSummary(plain, headSpan, tailSpan){
   syncGoldSelect();
   const el = $("ioSpanSummary");
-  if(!el) return;
+  const prevEl = $("ioTriplePreview");
   const hTxt = headSpan ? plain.slice(headSpan.start, headSpan.end).trim() : "";
   const tTxt = tailSpan ? plain.slice(tailSpan.start, tailSpan.end).trim() : "";
+  const card = activeCard();
+
+  if(prevEl){
+    if(hTxt && tTxt && card){
+      let predRel = null, predRaw = null, isWrong = false;
+      if(!ioState.dirty && state.bundle){
+        const tr = trace();
+        const ei = tr.evidence.findIndex(e => e.id === card.id);
+        if(ei >= 0){
+          const eff = effectiveScoring(tr, ei);
+          predRel = nice(eff.relation);
+          predRaw = FRIENDLY[eff.relation] ? eff.relation : null;
+          isWrong = diagnoseEvidence(tr, ei).status === "wrong";
+        }
+      }
+      prevEl.hidden = false;
+      prevEl.innerHTML = `<span class="io-tp-ent head">${esc(hTxt)}</span>
+        <span class="io-tp-arrow" aria-hidden="true">→</span>
+        ${predRel
+          ? `<button type="button" class="io-tp-rel ${isWrong ? "is-wrong" : ""}" data-open-output-quick title="Mở bảng Kết quả dự đoán">${esc(predRel)}${predRaw ? ` <small class="mono">(${esc(predRaw)})</small>` : ""}</button>`
+          : `<span class="io-tp-rel pending">${ioState.dirty ? "Chưa chạy" : "?"}</span>`}
+        <span class="io-tp-arrow" aria-hidden="true">→</span>
+        <span class="io-tp-ent tail">${esc(tTxt)}</span>`;
+      const qBtn = prevEl.querySelector("[data-open-output-quick]");
+      if(qBtn) qBtn.onclick = () => openOutputDialog("cards");
+    }else{
+      prevEl.hidden = true;
+      prevEl.innerHTML = "";
+    }
+  }
+
+  if(!el) return;
   if(!plain.trim() || (hTxt && tTxt)){
     el.hidden = true;
     el.innerHTML = "";
@@ -478,10 +570,12 @@ function handleSentenceTextInput(){
   const card = activeCard(), ta = $("ioSentenceInput");
   if(!card || !ta) return;
   const val = ta.value;
+  const prev = parseMarkedToSpans(card.marked);
   if(/\[H\][\s\S]*\[\/H\]/.test(val) && /\[T\][\s\S]*\[\/T\]/.test(val)){
     const check = validateMarkedClient(val);
     if(check.ok){
       const parsed = parseMarkedToSpans(check.text);
+      if(parsed.plain.trim() !== prev.plain.trim()) card.gold = null;
       card.marked = check.text;
       ta.value = parsed.plain;
       markIODirty();
@@ -489,7 +583,7 @@ function handleSentenceTextInput(){
       return;
     }
   }
-  const prev = parseMarkedToSpans(card.marked);
+  if(val.trim() !== prev.plain.trim()) card.gold = null;
   const prevH = prev.headSpan ? prev.plain.slice(prev.headSpan.start, prev.headSpan.end).trim() : "";
   const prevT = prev.tailSpan ? prev.plain.slice(prev.tailSpan.start, prev.tailSpan.end).trim() : "";
   let headSpan = null, tailSpan = null;
@@ -521,9 +615,7 @@ function renderAlchemyBar(){
     dualBtn.setAttribute("aria-checked", String(ioState.useDuality));
   }
   if(dualLbl){
-    dualLbl.innerHTML = ioState.useDuality
-      ? `Đối ngẫu <code class="mono">s⁺−s⁻</code>`
-      : `Chỉ nhánh <code class="mono">s⁺</code>`;
+    dualLbl.textContent = ioState.useDuality ? "Đối ngẫu s⁺−s⁻" : "Chỉ nhánh s⁺";
   }
   if(prevEl){
     if(ioState.useTypeConstraints){
@@ -548,57 +640,99 @@ function renderAlchemyBar(){
 function renderIORelations(){
   const chipsEl = $("ioSelectedSchemas"), pickerEl = $("ioSchemaPicker"), countEl = $("ioRelCount");
   const drawer = $("ioSchemaDrawer"), toggleBtn = $("ioTogglePickerBtn"), quickEl = $("ioQuickCreate");
+  const poolEl = $("ioPoolStatus");
   if(!chipsEl || !pickerEl) return;
 
-  countEl.textContent = `${ioState.schemas.length} nhãn`;
+  const {set: seen, isRef} = seenTrainInfo();
+  const seenInSelected = ioState.schemas.filter(s => seen.has(s.relation)).length;
+  countEl.textContent = `${ioState.schemas.length}/15`;
+  if(poolEl){
+    if(ioState.schemas.length === 0){
+      poolEl.className = "io-pool-status empty";
+      poolEl.textContent = "Chưa chọn";
+      poolEl.title = "Hãy chọn ít nhất 2 quan hệ ở danh sách bên phải để suy luận";
+    }else if(seenInSelected === 0){
+      poolEl.className = "io-pool-status zs";
+      poolEl.textContent = "Zero-shot · Chưa học";
+      poolEl.title = isRef
+        ? "Toàn bộ nhãn dự đoán nằm trong kho chưa học (theo phân tách tham chiếu FewRel)"
+        : "Toàn bộ nhãn dự đoán chưa xuất hiện trong tập train của checkpoint";
+    }else{
+      poolEl.className = "io-pool-status seen";
+      poolEl.textContent = `Có ${seenInSelected} nhãn đã học`;
+      poolEl.title = isRef
+        ? "Có nhãn thuộc tập train tham chiếu"
+        : "Có nhãn xuất hiện trong tập train của checkpoint";
+    }
+  }
+  if($("ioClearRelsBtn")){
+    $("ioClearRelsBtn").hidden = ioState.schemas.length === 0;
+  }
+
   syncGoldSelect();
   renderAlchemyBar();
-  if(drawer) drawer.hidden = !ioState.pickerOpen;
+  const desktopSplit = isDesktopRelationSplit();
+  const pickerVisible = desktopSplit || ioState.pickerOpen;
+  if(drawer) drawer.hidden = !pickerVisible;
   if(toggleBtn){
+    toggleBtn.hidden = desktopSplit;
     toggleBtn.textContent = ioState.pickerOpen ? "Đóng" : "＋ Thêm";
     toggleBtn.setAttribute("aria-expanded", String(ioState.pickerOpen));
   }
 
-  chipsEl.innerHTML = ioState.schemas.map(s => {
-    const kind = schemaTagKind(s.relation);
-    const label = FRIENDLY[s.relation] || s.relation;
-    const tagTitle = kind === "zs" ? "Chưa có trong tập train (Zero-shot)" : kind === "seen" ? "Có trong tập train của checkpoint" : "Chế độ mô phỏng";
-    return `<span class="io-chip" title="${esc(s.relation + "\n" + s.positive_template + "\n" + tagTitle)}">
-      <span class="io-dot ${kind}"></span>
-      <span>${esc(label)}</span>
-      <button type="button" data-io-remove-rel="${esc(s.relation)}" aria-label="Bỏ ${esc(s.relation)}">×</button>
-    </span>`;
-  }).join("");
+  chipsEl.innerHTML = ioState.schemas.length
+    ? ioState.schemas.map(s => {
+        const kind = schemaTagKind(s.relation);
+        const label = FRIENDLY[s.relation] || s.relation;
+        const rawTag = FRIENDLY[s.relation] ? `<small class="io-chip-raw mono">(${esc(s.relation)})</small>` : "";
+        const tagTitle = kind === "zs"
+          ? (isRef ? "Kho chưa học (Zero-shot tham chiếu)" : "Kho chưa học (Zero-shot)")
+          : (isRef ? "Kho đã học (Train FewRel tham chiếu)" : "Kho đã học (Train)");
+        return `<span class="io-chip ${kind}" title="${esc(s.relation + "\n" + s.positive_template + "\n" + tagTitle)}">
+          <span class="io-dot ${kind}"></span>
+          <span class="io-chip-txt">${esc(label)}${rawTag}</span>
+          <button type="button" data-io-remove-rel="${esc(s.relation)}" aria-label="Bỏ ${esc(s.relation)}">×</button>
+        </span>`;
+      }).join("")
+    : `<span class="io-empty-rels">Chưa chọn quan hệ nào — tích chọn trong danh sách bên phải hoặc nhập tên mới để thêm.</span>`;
 
   chipsEl.querySelectorAll("[data-io-remove-rel]").forEach(btn => btn.onclick = () => {
-    if(ioState.schemas.length <= 2){
-      notify("Cần ít nhất 2 quan hệ ứng viên để phân loại.", true);
-      return;
-    }
     ioState.schemas = ioState.schemas.filter(s => s.relation !== btn.dataset.ioRemoveRel);
     markIODirty();
     renderIORelations();
   });
 
-  if(!ioState.pickerOpen) return;
+  if(!pickerVisible) return;
 
   const selectedSet = new Set(ioState.schemas.map(s => s.relation));
   const rawQuery = ($("ioSchemaSearch")?.value || "").trim();
   const query = rawQuery.toLowerCase();
-  const unseenOnly = !!$("ioUnseenOnly")?.checked;
-  const seen = seenTrainSet();
   const all = ioAllSchemas();
   const exactExists = all.some(s => s.relation.toLowerCase() === query);
+
+  const unseenList = all.filter(s => !seen.has(s.relation));
+  const seenList = all.filter(s => seen.has(s.relation));
+  const tab = ioState.repoTab || "all";
+
+  $("ioRepoAllBtn")?.classList.toggle("active", tab === "all");
+  $("ioRepoUnseenBtn")?.classList.toggle("active", tab === "unseen");
+  $("ioRepoSeenBtn")?.classList.toggle("active", tab === "seen");
+  $("ioRepoAllBtn")?.setAttribute("aria-selected", String(tab === "all"));
+  $("ioRepoUnseenBtn")?.setAttribute("aria-selected", String(tab === "unseen"));
+  $("ioRepoSeenBtn")?.setAttribute("aria-selected", String(tab === "seen"));
+  if($("ioRepoAllCount")) $("ioRepoAllCount").textContent = String(all.length);
+  if($("ioRepoUnseenCount")) $("ioRepoUnseenCount").textContent = String(unseenList.length);
+  if($("ioRepoSeenCount")) $("ioRepoSeenCount").textContent = String(seenList.length);
 
   if(quickEl){
     if(rawQuery && !/[[\]]/.test(rawQuery) && !exactExists){
       quickEl.hidden = false;
       quickEl.innerHTML = `<div class="io-quick-row">
-          <span style="font-size:11px">Quan hệ mới chưa có trong danh sách: <strong class="mono">${esc(rawQuery)}</strong></span>
-          <button type="button" id="ioQuickCreateBtn" class="io-quick-btn">+ Tạo quan hệ Zero-shot "${esc(short(rawQuery, 24))}"</button>
+          <span style="font-size:11px">Thêm vào kho chưa học: <strong class="mono">${esc(rawQuery)}</strong></span>
+          <button type="button" id="ioQuickCreateBtn" class="io-quick-btn">+ Tạo mới</button>
         </div>
         <details class="io-quick-tpl">
-          <summary>Tùy chỉnh mẫu câu [HEAD] / [TAIL] (không bắt buộc)</summary>
+          <summary>Tùy chỉnh mẫu [HEAD] / [TAIL]</summary>
           <div class="io-quick-tpl-fields">
             <input id="ioCustomPos" placeholder="Khẳng định: [HEAD] has the relation ${esc(rawQuery)} with [TAIL] .">
             <input id="ioCustomNeg" placeholder="Phủ định: [HEAD] does not have the relation ${esc(rawQuery)} with [TAIL] .">
@@ -611,34 +745,52 @@ function renderIORelations(){
     }
   }
 
-  const available = all.filter(s => {
-    if(selectedSet.has(s.relation)) return false;
-    if(unseenOnly && seen && seen.has(s.relation)) return false;
+  const matchesQuery = s => {
     if(!query) return true;
     const friendly = (FRIENDLY[s.relation] || "").toLowerCase();
     return s.relation.toLowerCase().includes(query) || friendly.includes(query);
-  });
+  };
+  const sortSelectedFirst = list => [...list].sort((a, b) => Number(selectedSet.has(b.relation)) - Number(selectedSet.has(a.relation)));
+  const renderRows = (list, kind) => sortSelectedFirst(list.filter(matchesQuery)).slice(0, 80).map(s => {
+    const isSel = selectedSet.has(s.relation);
+    const friendly = FRIENDLY[s.relation];
+    const primary = friendly || s.relation;
+    const secondary = friendly ? `<small class="io-opt-raw mono">${esc(s.relation)}</small>` : "";
+    const tagText = kind === "zs" ? "Chưa học" : "Đã học";
+    return `<button type="button" class="io-schema-opt ${isSel ? "selected" : ""}" data-io-toggle-rel="${esc(s.relation)}" role="checkbox" aria-checked="${isSel}" title="${esc(s.relation + "\n" + s.positive_template)}">
+      <span class="io-opt-check" aria-hidden="true">${isSel ? "✓" : ""}</span>
+      <span class="io-opt-left"><span class="io-dot ${kind}"></span><span class="io-opt-txt">${esc(primary)}</span>${secondary}</span>
+      <span class="io-opt-tag ${kind}">${tagText}</span>
+    </button>`;
+  }).join("");
 
-  pickerEl.innerHTML = available.length
-    ? available.slice(0, 60).map(s => {
-        const kind = schemaTagKind(s.relation);
-        const tagText = kind === "zs" ? "Zero-shot" : kind === "seen" ? "Đã học" : "Mẫu";
-        const display = FRIENDLY[s.relation] ? `${s.relation} — ${FRIENDLY[s.relation]}` : s.relation;
-        return `<button type="button" class="io-schema-opt" data-io-add-rel="${esc(s.relation)}" title="${esc(s.positive_template)}">
-          <span>${esc(display)}</span>
-          <span class="io-schema-opt-tag ${kind}">${tagText}</span>
-        </button>`;
-      }).join("")
-    : `<div class="muted" style="padding:8px 10px;font-size:11px">Không có quan hệ phù hợp bộ lọc.</div>`;
+  let listHTML = "";
+  if(tab === "all"){
+    const uRows = renderRows(unseenList, "zs");
+    const sRows = renderRows(seenList, "seen");
+    if(uRows) listHTML += `<div class="io-picker-group-head zs"><span class="io-dot zs"></span>Quan hệ chưa học · Zero-shot</div>${uRows}`;
+    if(sRows) listHTML += `<div class="io-picker-group-head seen"><span class="io-dot seen"></span>Quan hệ đã học · Train</div>${sRows}`;
+  }else if(tab === "unseen"){
+    listHTML = renderRows(unseenList, "zs");
+  }else{
+    listHTML = renderRows(seenList, "seen");
+  }
 
-  pickerEl.querySelectorAll("[data-io-add-rel]").forEach(btn => btn.onclick = () => {
-    if(ioState.schemas.length >= 15){
-      notify("Tối đa 15 quan hệ ứng viên.", true);
-      return;
+  pickerEl.innerHTML = listHTML || `<div class="muted" style="padding:12px;font-size:11.5px;text-align:center">Không tìm thấy quan hệ phù hợp.</div>`;
+
+  pickerEl.querySelectorAll("[data-io-toggle-rel]").forEach(btn => btn.onclick = () => {
+    const rel = btn.dataset.ioToggleRel;
+    if(selectedSet.has(rel)){
+      ioState.schemas = ioState.schemas.filter(s => s.relation !== rel);
+    }else{
+      if(ioState.schemas.length >= 15){
+        notify("Tối đa 15 quan hệ dự đoán.", true);
+        return;
+      }
+      const found = ioAllSchemas().find(s => s.relation === rel);
+      if(!found) return;
+      ioState.schemas.push(clone(found));
     }
-    const found = ioAllSchemas().find(s => s.relation === btn.dataset.ioAddRel);
-    if(!found) return;
-    ioState.schemas.push(clone(found));
     markIODirty();
     renderIORelations();
   });
@@ -682,27 +834,57 @@ function addCustomSchema(rel){
 
 function renderIOFooter(){
   const statusEl = $("ioDirtyStatus"), runBtn = $("ioRunBtn"), liveBtn = $("ioLiveDemoBtn"), bar = $("ioLoadingBar");
+  const summaryEl = $("ioDockSummary"), badgeEl = $("ioOutputBadge"), outBtn = $("ioOpenOutputBtn");
   if(!statusEl || !runBtn) return;
+
+  const activeCount = ioState.cards.filter(c => c.active).length;
+  const scopeLabel = state.mode === "global" ? "Cả hồ sơ" : "Từng câu";
+  if(summaryEl){
+    summaryEl.innerHTML = `<strong>${activeCount}</strong> câu đang bật · <strong>${ioState.schemas.length}</strong> quan hệ · <span>${scopeLabel}</span>`;
+  }
+
+  if(badgeEl && state.bundle){
+    const t = trace();
+    if(ioState.dirty){
+      badgeEl.textContent = "Bản trước";
+      badgeEl.className = "io-output-badge mono";
+    }else{
+      const diags = t.evidence.map((_, ei) => diagnoseEvidence(t, ei));
+      const withGold = diags.filter(d => !!d.gold);
+      const wrongCnt = diags.filter(d => d.status === "wrong").length;
+      if(withGold.length){
+        badgeEl.textContent = wrongCnt ? `✗ ${wrongCnt} lỗi` : `✓ ${withGold.length}/${withGold.length}`;
+        badgeEl.className = `io-output-badge mono ${wrongCnt ? "err" : "ok"}`;
+      }else{
+        badgeEl.textContent = `${t.evidence.length} thẻ`;
+        badgeEl.className = "io-output-badge mono ok";
+      }
+    }
+  }
+
   if(bar) bar.classList.toggle("active", !!state.pending);
   if(state.pending){
     statusEl.hidden = false;
     statusEl.className = "io-dirty-status";
-    statusEl.textContent = "Đang chạy…";
+    statusEl.textContent = "Đang suy luận…";
     runBtn.disabled = true;
     runBtn.textContent = "Đang chạy…";
     if(liveBtn) liveBtn.disabled = true;
+    if(outBtn) outBtn.disabled = true;
     return;
   }
   runBtn.disabled = false;
   runBtn.textContent = "▶ Chạy suy luận";
   if(liveBtn) liveBtn.disabled = false;
+  if(outBtn) outBtn.disabled = false;
   if(ioState.dirty){
     statusEl.hidden = false;
     statusEl.className = "io-dirty-status dirty";
-    statusEl.textContent = "Chưa chạy";
+    statusEl.textContent = "Có thay đổi chưa chạy";
   }else{
-    statusEl.hidden = true;
-    statusEl.textContent = "";
+    statusEl.hidden = false;
+    statusEl.className = "io-dirty-status synced";
+    statusEl.textContent = "Đã đồng bộ";
   }
 }
 
@@ -713,6 +895,7 @@ function ioSignedBar(value, max){
 }
 
 function startLivePipeline(propIndex, autoplay = true, targetStep = null, xrayMode = null){
+  closeOutputDialog();
   state.selected = Math.max(0, propIndex);
   state.sourceRank = 0;
   setView("pipeline");
@@ -743,12 +926,10 @@ function startLivePipeline(propIndex, autoplay = true, targetStep = null, xrayMo
 function goldForEvidence(t, ei){
   const ev = t?.evidence?.[ei];
   if(!ev) return null;
-  if(!ioState.dirty){
-    const ioC = ioState.cards.find(c => c.id === ev.id);
-    if(ioC && ioC.gold) return ioC.gold;
-  }
+  const ioC = ioState.cards.find(c => c.id === ev.id);
+  if(ioC) return ioC.gold || null;
   const cfgC = state.config?.cards?.find(c => c.id === ev.id);
-  if(cfgC && cfgC.gold) return cfgC.gold;
+  if(cfgC) return cfgC.gold || null;
   const metaG = t?.metadata?.golds?.[ei];
   return metaG || null;
 }
@@ -1317,8 +1498,9 @@ function highlightActiveOutputCard(scroll = false){
 }
 
 function renderIOOutput(){
-  const resultsEl = $("ioResults"), metaEl = $("ioOutputMeta");
+  const resultsEl = $("ioResults"), metaEl = $("ioOutputMeta"), dlg = $("ioOutputDialog");
   if(!resultsEl || !state.bundle) return;
+  if(dlg) dlg.dataset.outputView = ioState.outputView;
   const t = trace();
   const other = state.bundle[state.mode === "global" ? "baseline" : "global"];
   $("ioLocalBtn").classList.toggle("active", state.mode === "local");
@@ -1337,13 +1519,16 @@ function renderIOOutput(){
   const wrongCnt = diags.filter(d => d.status === "wrong").length;
   const accTag = withGold.length
     ? (wrongCnt
-      ? ` · <span style="color:var(--signal-error);font-weight:650">Đúng ${withGold.length - wrongCnt}/${withGold.length} (${wrongCnt} lỗi)</span>`
+      ? ` · <span style="color:var(--signal-error);font-weight:650">Đúng ${withGold.length - wrongCnt}/${withGold.length}</span>`
       : ` · <span style="color:var(--signal-positive);font-weight:650">Đúng ${withGold.length}/${withGold.length}</span>`)
     : "";
+  const seen = seenTrainSet();
+  const seenCnt = t.relations.filter(r => seen.has(r)).length;
+  const poolTag = seenCnt === 0 ? ` · <span style="color:var(--signal-positive)">Chưa học (Zero-shot)</span>` : ` · <span style="color:var(--signal-negative)">Có ${seenCnt} nhãn đã học</span>`;
   const sec = state.bundle.seconds != null ? ` · ${state.bundle.seconds}s` : "";
   const tcTag = t.metadata?.use_type_constraints === false ? " · Tắt (...)" : "";
   const dualTag = ioState.useDuality ? "" : " · Chỉ s⁺";
-  metaEl.innerHTML = `${t.evidence.length} câu · ${t.relations.length} quan hệ${tcTag}${dualTag}${accTag}${sec}`;
+  metaEl.innerHTML = `${t.evidence.length} câu · ${t.relations.length} quan hệ${poolTag}${tcTag}${dualTag}${accTag}${sec}`;
 
   if(ioState.outputView === "logs"){
     renderIOLogExplorer();
@@ -1351,89 +1536,107 @@ function renderIOOutput(){
   }
   if(ioState.outputView === "graph"){
     renderIOKnowledgeGraph(t, other);
+    if(ioState.dirty){
+      resultsEl.insertAdjacentHTML("afterbegin", `<div class="io-stale-banner"><span>Đầu vào hoặc danh sách quan hệ vừa thay đổi — đồ thị bên dưới đang hiển thị kết quả của lần chạy trước.</span><button type="button" id="ioRerunInModalBtn" class="io-run-btn">▶ Chạy lại</button></div>`);
+      $("ioRerunInModalBtn").onclick = () => commitAndRun(false);
+    }
     return;
   }
 
-  resultsEl.innerHTML = t.evidence.map((e, ei) => {
-    const diag = diags[ei];
-    const eff = diag.eff;
-    const otherEff = other ? effectiveScoring(other, ei) : null;
-    const maxAbs = Math.max(0.01, ...eff.order.map(o => Math.abs(o.score)));
-    const kind = schemaTagKind(eff.relation);
-    const kindText = kind === "zs" ? "Zero-shot" : kind === "seen" ? "Đã học" : "";
-    const diffBadge = otherEff && otherEff.relation !== eff.relation
-      ? `<span class="io-mode-diff" title="Ở chế độ còn lại chọn: ${esc(otherEff.relation)}">Khác ${state.mode === "global" ? "Từng câu" : "Cả hồ sơ"}: ${esc(nice(otherEff.relation))}</span>`
-      : "";
-    const dualDiffBadge = eff.dualityChanged
-      ? `<span class="io-mode-diff" title="Khi dùng đủ s⁺ − s⁻ mô hình chọn: ${esc(t.relations[eff.dualBestRi])}">Đổi nhãn khi bỏ s⁻</span>`
-      : "";
-    const verdictBadge = diag.status === "wrong"
-      ? `<span class="io-verdict wrong">✗ Chuẩn: ${diag.gold === "__none__" ? "∅ OOD" : esc(nice(diag.gold))}</span>`
-      : (diag.status === "correct" || diag.matched)
-      ? `<span class="io-verdict correct">✓ Khớp chuẩn</span>`
-      : "";
-    const diagBox = (diag.status === "wrong" || diag.status === "warn")
-      ? `<div class="io-diag-box ${diag.status}">
-          <div class="io-diag-head">
-            <strong>${diag.status === "wrong" ? "✗ Chẩn đoán lỗi:" : "⚠ Cảnh báo:"} ${esc(diag.headline)}</strong>
-            ${diag.jumps.length ? `<div class="io-diag-jumps">${diag.jumps.map(j => `<button type="button" class="io-diag-jump" data-diag-prop="${j.propIdx}" data-diag-step="${j.step}" data-diag-xray="${j.xrayMode || ""}">${esc(j.label)}</button>`).join("")}</div>` : ""}
-          </div>
-          <p class="io-diag-reason">${esc(diag.reason)}</p>
-        </div>`
-      : "";
-    const isCurCard = e.id === ioState.activeCardId;
-    const predTitle = `${eff.relation}${kindText ? ` · ${kindText}` : ""}`;
+  const staleHTML = ioState.dirty
+    ? `<div class="io-stale-banner"><span>Đầu vào vừa thay đổi — đây là kết quả lần chạy trước.</span><button type="button" id="ioRerunInModalBtn" class="io-run-btn">▶ Chạy lại</button></div>`
+    : "";
 
-    return `<article class="io-result-card ${isCurCard ? "is-active-card" : ""} ${diag.status === "wrong" ? "is-wrong" : diag.status === "correct" ? "is-correct" : ""}" data-card-id="${esc(e.id)}" style="--card-delay:${ei * 45}ms">
-      <div class="io-card-main">
-        <div class="io-result-top">
-          <div class="io-result-sent" title="${esc(parseMarkedToSpans(e.marked).plain)}"><span class="io-card-id mono">${esc(e.id)}</span>${markedHTML(e.marked)}</div>
-          <button type="button" class="io-inspect-btn" data-io-live-ev="${esc(e.id)}" title="Phát toàn bộ 10 bước suy luận cho câu này">10 bước ▶</button>
-        </div>
-        <div class="io-triple">
+  let ei = t.evidence.findIndex(e => e.id === ioState.modalCardId);
+  if(ei < 0) ei = Math.max(0, t.evidence.findIndex(e => e.id === ioState.activeCardId));
+  if(ei < 0) ei = 0;
+  const e = t.evidence[ei];
+  if(!e){
+    resultsEl.innerHTML = staleHTML;
+    return;
+  }
+  ioState.modalCardId = e.id;
+
+  const diag = diags[ei];
+  const eff = diag.eff;
+  const maxAbs = Math.max(0.01, ...eff.order.map(o => Math.abs(o.score)));
+  const topKind = schemaTagKind(eff.relation);
+  const topFriendly = FRIENDLY[eff.relation];
+  const topTitle = topFriendly || eff.relation;
+  const topSub = topFriendly ? `<div class="io-rank-sub mono">${esc(eff.relation)}</div>` : "";
+  const isGoldWrong = diag.status === "wrong";
+  const isGoldRight = diag.status === "correct" || diag.matched;
+  const heroKicker = isGoldWrong
+    ? `DỰ ĐOÁN #1 · ✗ NHÃN CHUẨN: ${diag.gold === "__none__" ? "∅ KHÔNG CÓ QUAN HỆ" : nice(diag.gold).toUpperCase()}`
+    : isGoldRight
+    ? `✓ QUAN HỆ CHÍNH XÁC · HẠNG #1`
+    : `QUAN HỆ DỰ ĐOÁN · HẠNG #1`;
+
+  const evTabsHTML = t.evidence.length > 1
+    ? `<div class="io-rank-ev-tabs" role="tablist" aria-label="Chọn câu xem xếp hạng">${t.evidence.map((ev, idx) => {
+        const d = diags[idx];
+        const dotCls = d.status === "wrong" ? "err" : d.status === "correct" ? "zs" : "";
+        return `<button type="button" class="io-rank-ev-tab ${ev.id === e.id ? "active" : ""}" data-modal-ev="${esc(ev.id)}" role="tab" aria-selected="${ev.id === e.id}">${dotCls ? `<i class="io-dot ${dotCls}"></i>` : ""}${esc(ev.id)}</button>`;
+      }).join("")}</div>`
+    : "";
+
+  const rankingRowsHTML = eff.order.map(({score, ri}, rank) => {
+    const rel = t.relations[ri];
+    const fr = nice(rel);
+    const kind = schemaTagKind(rel);
+    const isTop = rank === 0;
+    const isGoldRow = diag.gold === rel;
+    const goldStar = isGoldRow ? `<span class="io-gold-star" title="Nhãn chuẩn">★ Chuẩn</span>` : "";
+    const pVal = Number(t.positive_logits[ei][ri]);
+    const pLog = (pVal >= 0 ? "+" : "") + fmt(pVal), nLog = fmt(t.negative_logits[ei][ri]);
+    const rowTitle = `${rel} · s⁺ = ${pLog}, s⁻ = ${nLog}, Điểm = ${fmt(score)}`;
+    const rawSub = FRIENDLY[rel] ? `<small class="io-rank-raw mono">${esc(rel)}</small>` : "";
+    return `<button type="button" class="io-rank-row ${isTop ? "is-top" : ""} ${isTop && isGoldWrong ? "is-wrong" : ""} ${isGoldRow ? "is-gold" : ""}" data-io-inspect-prop="${ei * t.relations.length + ri}" title="${esc(rowTitle)}">
+      <span class="io-rank-num mono">#${rank + 1}</span>
+      <span class="io-rank-name"><span class="io-dot ${kind}"></span><span class="io-rank-name-wrap"><strong>${esc(fr)}</strong>${rawSub}</span>${goldStar}</span>
+      ${ioSignedBar(score, maxAbs)}
+      <span class="io-rank-score mono">${score >= 0 ? "+" : ""}${fmt(score)}</span>
+    </button>`;
+  }).join("");
+
+  resultsEl.innerHTML = `${staleHTML}
+    <div class="io-rank-modal-body">
+      ${evTabsHTML}
+      <div class="io-rank-sentence">${markedHTML(e.marked)}</div>
+      <div class="io-rank-hero ${isGoldWrong ? "is-wrong" : ""}">
+        <div class="io-rank-kicker mono">${esc(heroKicker)}</div>
+        <div class="io-rank-winner"><span class="io-dot ${topKind}"></span><span>${esc(topTitle)}</span></div>
+        ${topSub}
+        <div class="io-rank-triple">
           <span class="entity-name entity-head">${esc(e.head)}</span>
           <span class="muted">→</span>
-          <span class="io-pred-pill ${diag.status === "wrong" ? "is-wrong" : ""}" title="${esc(predTitle)}">${esc(nice(eff.relation))}</span>
+          <span class="io-rank-score-pill mono">Score ${eff.margin >= 0 ? "+" : ""}${fmt(eff.margin)}</span>
           <span class="muted">→</span>
           <span class="entity-name entity-tail">${esc(e.tail)}</span>
         </div>
-        <div class="io-metrics-inline">
-          ${verdictBadge}
-          <span>${ioState.useDuality ? "Điểm" : "s⁺"} <b>${fmt(eff.margin)}</b></span>
-          <span>Gap <b>${fmt(eff.gap)}</b></span>
-          <span class="io-agree-chip ${eff.dualStatus.key}" title="${esc(eff.dualStatus.title)}">${esc(eff.dualStatus.label)}</span>
-          ${diffBadge}
-          ${dualDiffBadge}
+      </div>
+      <div class="io-rank-section">
+        <div class="io-rank-list-head">
+          <span>Ranking Score</span>
+          <span class="mono muted">${ioState.useDuality ? "s⁺ − s⁻" : "Chỉ nhánh s⁺"}</span>
         </div>
+        <div class="io-rank-list">${rankingRowsHTML}</div>
       </div>
-      <div class="io-bar-list">
-        ${eff.order.map(({score, ri}, rank) => {
-          const rel = t.relations[ri];
-          const fr = nice(rel);
-          const isGoldRow = diag.gold === rel;
-          const goldStar = isGoldRow ? `<span class="io-gold-star" title="Nhãn chuẩn">★</span>` : "";
-          const pVal = Number(t.positive_logits[ei][ri]);
-          const pLog = (pVal >= 0 ? "+" : "") + fmt(pVal), nLog = fmt(t.negative_logits[ei][ri]);
-          const rowTitle = `${rel} · s⁺ = ${pLog}, s⁻ = ${nLog}, Điểm = ${fmt(score)} — Bấm để xem chi tiết 10 bước`;
-          return `<button type="button" class="io-bar-row ${rank === 0 ? "win" : ""} ${rank === 0 && diag.status === "wrong" ? "win-wrong" : ""} ${isGoldRow ? "is-gold" : ""}" data-io-inspect-prop="${ei * t.relations.length + ri}" title="${esc(rowTitle)}">
-            <span class="io-bar-label"><strong>${esc(fr)}</strong>${goldStar}</span>
-            ${ioSignedBar(score, maxAbs)}
-            <span class="io-bar-score mono">${fmt(score)}</span>
-          </button>`;
-        }).join("")}
+      <div class="io-rank-foot">
+        <button type="button" class="io-inspect-btn" data-io-live-ev="${esc(e.id)}">Xem 10 bước suy luận ▶</button>
       </div>
-      ${diagBox}
-    </article>`;
-  }).join("");
+    </div>`;
 
+  if($("ioRerunInModalBtn")) $("ioRerunInModalBtn").onclick = () => commitAndRun(false);
+  resultsEl.querySelectorAll("[data-modal-ev]").forEach(btn => btn.onclick = () => {
+    ioState.modalCardId = btn.dataset.modalEv;
+    renderIOOutput();
+  });
   resultsEl.querySelectorAll("[data-io-live-ev]").forEach(btn => btn.onclick = () => {
     startLivePipeline(winningPropIndexForCard(btn.dataset.ioLiveEv), true);
   });
   resultsEl.querySelectorAll("[data-io-inspect-prop]").forEach(row => row.onclick = () => {
     startLivePipeline(Number(row.dataset.ioInspectProp), false);
-  });
-  resultsEl.querySelectorAll("[data-diag-step]").forEach(btn => btn.onclick = () => {
-    startLivePipeline(Number(btn.dataset.diagProp), true, Number(btn.dataset.diagStep), btn.dataset.diagXray || null);
   });
 }
 
@@ -1471,6 +1674,7 @@ function commitAndRun(autoplay = false, keepCaseName = false){
     return false;
   }
   ioState.autoPlayAfterRun = autoplay;
+  ioState.awaitingResult = !autoplay;
   const next = clone(state.config);
   next.cards = clone(ioState.cards);
   next.schemas = clone(ioState.schemas);
@@ -1498,6 +1702,7 @@ function launchLiveDemo(){
 function setView(view){
   state.view = view === "pipeline" ? "pipeline" : "io";
   const isIO = state.view === "io";
+  if(!isIO) closeOutputDialog();
   $("app").classList.toggle("mode-io", isIO);
   $("ioWorkbench").hidden = !isIO;
   $("viewIoBtn").classList.toggle("active", isIO);
@@ -1547,7 +1752,8 @@ function initIO(){
   $("ioDualityBtn").onclick = () => {
     ioState.useDuality = !ioState.useDuality;
     renderIORelations();
-    drawIOArc(false);
+    renderTaggerStage(false);
+    renderIOFooter();
     renderIOOutput();
   };
   $("ioBrushHead").onclick = () => setBrush("H");
@@ -1576,17 +1782,55 @@ function initIO(){
     renderTaggerStage(false);
     setEditingSentence(true, true);
   };
+  if($("ioClearRelsBtn")){
+    $("ioClearRelsBtn").onclick = () => {
+      if(!ioState.schemas.length) return;
+      ioState.schemas = [];
+      markIODirty();
+      renderIORelations();
+    };
+  }
   $("ioTogglePickerBtn").onclick = () => {
     ioState.pickerOpen = !ioState.pickerOpen;
     renderIORelations();
     if(ioState.pickerOpen) $("ioSchemaSearch")?.focus();
   };
-  $("ioEditSentBtn").onclick = () => {
-    setEditingSentence(!ioState.editingText, !ioState.editingText);
-  };
-  $("ioDoneEditBtn").onclick = () => {
-    setEditingSentence(false);
-  };
+  if($("ioBlankSoloBtn")){
+    $("ioBlankSoloBtn").onclick = () => {
+      ioState.cards = [{id: "E1", marked: "", active: true, gold: null}];
+      ioState.activeCardId = "E1";
+      ioState.justTaggedRange = null;
+      if($("ioSentenceInput")) $("ioSentenceInput").value = "";
+      setBrush("H");
+      markIODirty();
+      renderSentenceTabs();
+      renderTaggerStage(false);
+      $("ioSentenceInput")?.focus();
+    };
+  }
+  if($("ioClearInputBtn")){
+    $("ioClearInputBtn").onclick = () => {
+      const card = activeCard();
+      if(!card) return;
+      card.marked = "";
+      card.gold = null;
+      ioState.justTaggedRange = null;
+      if($("ioSentenceInput")) $("ioSentenceInput").value = "";
+      setBrush("H");
+      markIODirty();
+      renderTaggerStage(false);
+      $("ioSentenceInput")?.focus();
+    };
+  }
+  if($("ioSoloSentenceBtn")){
+    $("ioSoloSentenceBtn").onclick = () => {
+      const cur = activeCard();
+      if(!cur) return;
+      ioState.cards.forEach(c => { c.active = (c.id === cur.id); });
+      markIODirty();
+      renderSentenceTabs();
+    };
+  }
   document.addEventListener("pointerdown", ev => {
     if(ioState.pickerOpen && !ev.target.closest("#ioTierRelations")){
       ioState.pickerOpen = false;
@@ -1597,13 +1841,30 @@ function initIO(){
   $("ioSentenceInput").addEventListener("keydown", ev => {
     if(ev.key === "Enter" && !ev.shiftKey && !ev.ctrlKey && !ev.metaKey){
       ev.preventDefault();
-      setEditingSentence(false);
+      $("ioSentenceInput").blur();
     }
   });
   $("ioSchemaSearch").oninput = renderIORelations;
-  $("ioUnseenOnly").onchange = renderIORelations;
+  if($("ioRepoAllBtn")){
+    $("ioRepoAllBtn").onclick = () => {
+      ioState.repoTab = "all";
+      renderIORelations();
+    };
+  }
+  $("ioRepoUnseenBtn").onclick = () => {
+    ioState.repoTab = "unseen";
+    renderIORelations();
+  };
+  $("ioRepoSeenBtn").onclick = () => {
+    ioState.repoTab = "seen";
+    renderIORelations();
+  };
   $("ioRunBtn").onclick = () => commitAndRun(false);
   $("ioLiveDemoBtn").onclick = launchLiveDemo;
+  $("ioOpenOutputBtn").onclick = () => openOutputDialog();
+  window.addEventListener("resize", () => {
+    if(state.view === "io") renderIORelations();
+  });
 
   const stage = $("ioTaggerStage");
   stage.addEventListener("dblclick", ev => {

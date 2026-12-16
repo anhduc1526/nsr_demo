@@ -31,6 +31,7 @@ def discover_checkpoints() -> list[str]:
         candidates.append(Path(env_ckpt).expanduser())
     candidates.extend(_sorted_checkpoints(ROOT / "checkpoints", recursive=True))
     candidates.extend(_sorted_checkpoints(ROOT.parent / "nsr_server", recursive=False))
+    candidates.extend(_sorted_checkpoints(ROOT.parent / "nsr_logs_server", recursive=False))
     candidates.extend(_sorted_checkpoints(ROOT.parent / "nsr" / "checkpoints", recursive=True))
     candidates.extend(_sorted_checkpoints(ROOT.parent / "CS221_GNSR" / "checkpoints", recursive=True))
 
